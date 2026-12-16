@@ -80,7 +80,7 @@ How the function is declared to DuckDB:
 
 For each condition in a query, keep one shared state object, protected by a mutex, because DuckDB calls a scalar function from several threads at once, each with its own chunk of up to 2,048 rows. A `ClientContextState` registered on the connection fits well: it has query begin and end hooks for resetting per-query state.
 
-**Phase A, calibration.** Until `ai_if_calibration_rows` rows have been labeled, every row goes to both models. The large model's answer is the row's answer, so these rows are never wrong relative to the reference. Store `(p_small, large_answer)` for each.
+**Phase A, calibration.** Until `ai_if_calibration_rows` rows have been labeled, every row goes to both models. The large model's answer is the row's answer, so these rows are never wrong relative to the reference. Store `(p_small, large_answer)` for each. A row that either model could not judge is not stored. With several threads, a few rows that are under way when the last one arrives also go to both models.
 
 **Phase B, fixing the thresholds.** Sort the calibration pairs by `p_small`.
 - `hi` is the smallest cutoff such that, among calibration rows with `p_small >= hi`, the large model said yes at least `ai_if_target` of the time, with at least 10 such rows.
