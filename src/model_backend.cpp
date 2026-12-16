@@ -4,6 +4,9 @@
 #include "duckdb/common/string_util.hpp"
 #include "ollama_backend.hpp"
 
+#include <chrono>
+#include <thread>
+
 namespace duckdb {
 
 //! Answers from markers in the text, so a test decides what each model says:
@@ -11,12 +14,16 @@ namespace duckdb {
 //!   [large=yes] or [large=no]   the large model's answer
 //!   [small=unreadable]          an answer that is neither yes nor no (also for large)
 //!   [error]                     the call fails
+//!   [slow]                      the call takes 10 milliseconds
 //! Text without a marker for the model gets a yes if it contains a positive word.
 class MockBackend : public ModelBackend {
 public:
 	optional<double> AskProbability(ModelSize size, const string &text, const string &condition) override {
 		if (StringUtil::Contains(text, "[error]")) {
 			throw InvalidInputException("the mock model failed");
+		}
+		if (StringUtil::Contains(text, "[slow]")) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		}
 		auto marker = FindMarker(text, size == ModelSize::SMALL ? "small" : "large");
 		if (!marker) {
