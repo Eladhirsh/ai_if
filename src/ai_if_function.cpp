@@ -5,7 +5,8 @@
 #include "duckdb/main/extension/extension_loader.hpp"
 #include "duckdb/planner/expression/bound_function_expression.hpp"
 #include "duckdb/planner/expression/expression_barrier.hpp"
-#include "model_backend.hpp"
+#include "duckdb/common/vector_operations/unary_executor.hpp"
+#include "ollama_backend.hpp"
 
 namespace duckdb {
 
@@ -39,6 +40,12 @@ static void AiIfProbFunction(DataChunk &args, ExpressionState &state, Vector &re
 	    });
 }
 
+//! Shows tests how a reply from Ollama is read
+static void DebugPYesFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	UnaryExecutor::Execute<string_t, double>(args.data[0], result, args.size(),
+	                                         [](string_t reply) { return ParseYesProbability(reply.GetString()); });
+}
+
 //! Puts the call behind DuckDB's barrier, so the filters next to it run first and remove rows before they cost a call
 static unique_ptr<Expression> RunAfterOtherFilters(FunctionBindExpressionInput &input) {
 	return ExpressionBarrier::Wrap(
@@ -60,6 +67,11 @@ static void RegisterModelFunction(ExtensionLoader &loader, const char *name, Log
 void RegisterAiIfFunctions(ExtensionLoader &loader) {
 	RegisterModelFunction(loader, "ai_if", LogicalType::BOOLEAN, AiIfFunction);
 	RegisterModelFunction(loader, "ai_if_prob", LogicalType::DOUBLE, AiIfProbFunction);
+
+	ScalarFunction debug_p_yes("ai_if_debug_p_yes", {{"reply", LogicalType::VARCHAR}}, LogicalType::DOUBLE,
+	                           DebugPYesFunction);
+	debug_p_yes.SetFallible();
+	loader.RegisterFunction(std::move(debug_p_yes));
 }
 
 } // namespace duckdb

@@ -1,6 +1,7 @@
 #include "model_backend.hpp"
 
 #include "duckdb/common/string_util.hpp"
+#include "ollama_backend.hpp"
 
 namespace duckdb {
 
@@ -68,7 +69,7 @@ unique_ptr<ModelBackend> ModelBackend::Create(const AiIfSettings &settings) {
 	if (settings.backend == AiIfBackend::MOCK) {
 		return make_uniq<MockBackend>();
 	}
-	throw NotImplementedException("The ollama backend is not written yet");
+	return CreateOllamaBackend(settings);
 }
 
 } // namespace duckdb
