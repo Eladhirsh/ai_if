@@ -114,12 +114,12 @@ Is Ollama running
 statement ok
 SET ai_if_backend = 'mock';
 
-# Text and condition cannot run into each other
+# Text and condition cannot run into each other: both pairs here would join to 'abc great'
 statement ok
 SELECT ai_if_reset_stats();
 
 query II
-SELECT ai_if('great b', 'c'), ai_if('great ', 'bc');
+SELECT ai_if('bc great', 'a'), ai_if('c great', 'ab');
 ----
 true	true
 
