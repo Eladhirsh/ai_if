@@ -19,7 +19,7 @@ Every answer is kept in `.ai_if_cache.jsonl` in the current directory, so runnin
 
 - `SET ai_if_cache_path = 'other.jsonl';` uses another file.
 - `SET ai_if_cache = false;` asks the models every time.
-- `SELECT ai_if_clear_cache();` empties the cache. Do this after pulling a new version of a model under the same name, because the cache knows models only by name.
+- `SELECT ai_if_clear_cache();` empties the cache. Do this after pulling a new version of a model under the same name, because the cache knows models only by name. Other DuckDB programs that are already running keep the answers they have loaded, so restart them too.
 
 Ctrl-C stops a query after the model call that is running. The answers it already has stay in the cache.
 
