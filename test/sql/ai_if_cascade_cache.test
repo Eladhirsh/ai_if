@@ -73,7 +73,7 @@ SELECT rows, cache_hits, small_calls, large_calls, calibration_rows FROM ai_if_s
 31	31	0	0	0
 
 # An answer belongs to the settings it was made with. Others learn again, from model answers that are still known.
-foreach setting ai_if_target=0.9 ai_if_calibration_rows=21
+foreach setting ai_if_target=0.9 ai_if_target=0.9000001 ai_if_calibration_rows=21 ai_if_small_model=other ai_if_large_model=other
 
 statement ok
 SET {setting};
@@ -90,6 +90,21 @@ SELECT calibration_rows > 0 FROM ai_if_stats();
 true
 
 endloop
+
+# The mock's answers do not count for Ollama. Nothing listens on port 1.
+statement ok
+SET ai_if_url = 'http://localhost:1';
+
+statement ok
+SET ai_if_backend = 'ollama';
+
+statement error
+SELECT count(ai_if(content, 'p')) FROM reviews;
+----
+Is Ollama running
+
+statement ok
+SET ai_if_backend = 'mock';
 
 # An answer that is missing is remembered too
 statement ok
