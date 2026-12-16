@@ -1,0 +1,41 @@
+# name: test/sql/ai_if_settings.test
+# description: the ai_if settings have the documented defaults and reject bad values
+# group: [sql]
+
+require ai_if
+
+query IIIII
+SELECT current_setting('ai_if_backend'), current_setting('ai_if_url'), current_setting('ai_if_mode'),
+       current_setting('ai_if_small_model'), current_setting('ai_if_large_model');
+----
+ollama	http://localhost:11434	cascade	qwen2.5:0.5b	qwen2.5:7b
+
+statement error
+SET ai_if_backend = 'openai';
+----
+ai_if_backend must be one of: ollama, mock
+
+statement error
+SET ai_if_mode = 'medium';
+----
+ai_if_mode must be one of: small, large, cascade
+
+statement error
+SET ai_if_mode = NULL;
+----
+ai_if_mode must be one of: small, large, cascade
+
+# Values are not case sensitive
+statement ok
+SET ai_if_mode = 'SMALL';
+
+query I
+SELECT current_setting('ai_if_mode');
+----
+small
+
+# Plain HTTP only, because the extension does not link OpenSSL
+statement error
+SET ai_if_url = 'https://example.com';
+----
+ai_if_url must start with http://

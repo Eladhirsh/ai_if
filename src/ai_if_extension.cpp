@@ -2,10 +2,14 @@
 
 #include "ai_if_extension.hpp"
 
+#include "ai_if_function.hpp"
+#include "ai_if_settings.hpp"
+
 namespace duckdb {
 
-// Functions and settings are registered here, starting in Phase 2.
 static void LoadInternal(ExtensionLoader &loader) {
+	AiIfSettings::Register(loader);
+	RegisterAiIfFunctions(loader);
 }
 
 void AiIfExtension::Load(ExtensionLoader &loader) {

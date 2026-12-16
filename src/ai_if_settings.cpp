@@ -1,0 +1,68 @@
+#include "ai_if_settings.hpp"
+
+#include "duckdb/common/string_util.hpp"
+#include "duckdb/main/config.hpp"
+#include "duckdb/main/extension/extension_loader.hpp"
+
+namespace duckdb {
+
+//! Lower-cases the new value and checks that it is one of the allowed ones
+static void CheckChoice(const string &name, const vector<string> &allowed, Value &parameter) {
+	if (!parameter.IsNull()) {
+		auto choice = StringUtil::Lower(parameter.ToString());
+		for (auto &value : allowed) {
+			if (choice == value) {
+				parameter = Value(choice);
+				return;
+			}
+		}
+	}
+	throw InvalidInputException("%s must be one of: %s", name, StringUtil::Join(allowed, ", "));
+}
+
+static void CheckBackend(ClientContext &, SetScope, Value &parameter) {
+	CheckChoice("ai_if_backend", {"ollama", "mock"}, parameter);
+}
+
+static void CheckMode(ClientContext &, SetScope, Value &parameter) {
+	CheckChoice("ai_if_mode", {"small", "large", "cascade"}, parameter);
+}
+
+static void CheckUrl(ClientContext &, SetScope, Value &parameter) {
+	if (parameter.IsNull() || !StringUtil::StartsWith(parameter.ToString(), "http://")) {
+		throw InvalidInputException("ai_if_url must start with http://");
+	}
+}
+
+void AiIfSettings::Register(ExtensionLoader &loader) {
+	auto &config = DBConfig::GetConfig(loader.GetDatabaseInstance());
+	config.AddExtensionOption("ai_if_backend", "Who answers ai_if: 'ollama', or 'mock' for tests", LogicalType::VARCHAR,
+	                          Value("ollama"), CheckBackend);
+	config.AddExtensionOption("ai_if_url", "Address of the Ollama server", LogicalType::VARCHAR,
+	                          Value("http://localhost:11434"), CheckUrl);
+	config.AddExtensionOption("ai_if_mode", "Which models answer ai_if: 'small', 'large' or 'cascade'",
+	                          LogicalType::VARCHAR, Value("cascade"), CheckMode);
+	config.AddExtensionOption("ai_if_small_model", "The cheap model", LogicalType::VARCHAR, Value("qwen2.5:0.5b"));
+	config.AddExtensionOption("ai_if_large_model", "The reference model", LogicalType::VARCHAR, Value("qwen2.5:7b"));
+}
+
+static string ReadString(ClientContext &context, const string &name) {
+	Value value;
+	if (!context.TryGetCurrentSetting(Identifier(name), value) || value.IsNull()) {
+		throw InvalidInputException("The setting %s has no value", name);
+	}
+	return value.ToString();
+}
+
+AiIfSettings AiIfSettings::Read(ClientContext &context) {
+	AiIfSettings settings;
+	settings.backend = ReadString(context, "ai_if_backend") == "mock" ? AiIfBackend::MOCK : AiIfBackend::OLLAMA;
+	settings.url = ReadString(context, "ai_if_url");
+	auto mode = ReadString(context, "ai_if_mode");
+	settings.mode = mode == "small" ? AiIfMode::SMALL : mode == "large" ? AiIfMode::LARGE : AiIfMode::CASCADE;
+	settings.small_model = ReadString(context, "ai_if_small_model");
+	settings.large_model = ReadString(context, "ai_if_large_model");
+	return settings;
+}
+
+} // namespace duckdb
