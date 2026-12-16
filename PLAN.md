@@ -80,7 +80,7 @@ How the function is declared to DuckDB:
 
 For each condition in a query, keep one shared state object, protected by a mutex, because DuckDB calls a scalar function from several threads at once, each with its own chunk of up to 2,048 rows. A `ClientContextState` registered on the connection fits well: it has query begin and end hooks for resetting per-query state.
 
-**Phase A, calibration.** Until `ai_if_calibration_rows` rows have been labeled, every row goes to both models. The large model's answer is the row's answer, so these rows are never wrong relative to the reference. Store `(p_small, large_answer)` for each. A row that either model could not judge is not stored. With several threads, a few rows that are under way when the last one arrives also go to both models.
+**Phase A, calibration.** Until `ai_if_calibration_rows` rows have been labeled, every row without a remembered answer goes to both models. The large model's answer is the row's answer, so these rows are never wrong relative to the reference. Store `(p_small, large_answer)` for each. A row that either model could not judge is not stored. After as many of those as `ai_if_calibration_rows`, calibration ends with the pairs there are, so a small model that never says yes or no is given up. With several threads, a few rows that are under way when the last one arrives also go to both models.
 
 **Phase B, fixing the thresholds.** Sort the calibration pairs by `p_small`.
 - `hi` is the smallest cutoff such that, among calibration rows with `p_small >= hi`, the large model said yes at least `ai_if_target` of the time, with at least 10 such rows.
@@ -91,6 +91,8 @@ For each condition in a query, keep one shared state object, protected by a mute
 **Phase C, routing.** If neither side has a cutoff, every later row goes straight to the large model. Otherwise ask the small model first. If `p_small >= hi`, answer yes. If `p_small <= lo`, answer no. Otherwise, or when both hold, ask the large model.
 
 **Honest limitation, to state in the README.** Phase B gives no statistical guarantee. A cutoff that hits 95% on 64 rows can miss it on the rest. The lesson's systems (SUPG, BARGAIN, OptiSQ's certificates) bound that risk. Stretch goal: replace the point estimate with a Wilson or Clopper-Pearson lower bound at 95% confidence, so a cutoff is accepted only when the bound clears the target. This needs at least 150 calibration rows: at target 0.95, one side needs 59 rows in perfect agreement (Clopper-Pearson, one-sided) or 52 (Wilson), and a balanced sample of 64 has about 32 per side.
+
+What a query learns also belongs to its settings. If another connection changes a global setting while the query runs, the rest of the query calibrates again.
 
 ## The decision cache
 

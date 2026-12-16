@@ -16,11 +16,11 @@ This needs [Ollama](https://ollama.com) 0.12.11 or later, with `qwen2.5:0.5b` an
 
 A large model answers better, and a small one answers faster. `ai_if` uses both:
 
-1. Both models answer the first 64 rows of a query, and the large model's answer counts.
+1. Both models answer the first 64 rows of a query that have no remembered answer yet, and the large model's answer counts.
 2. From those pairs, `ai_if` learns two cutoffs for the small model's probability of yes. At `hi` or above the small model's yes can be trusted, and at `lo` or below its no can. Trusted means that it agreed with the large model on at least 95% of the rows on that side, with at least 10 rows there.
 3. After that the small model answers every row it can be trusted with. The large model answers the rest.
 
-The cutoffs come from a small sample, so they are an estimate and not a guarantee. On the remaining rows the two models can agree less often than the target.
+The cutoffs come from a small sample, so they are an estimate and not a guarantee. On the remaining rows the two models can agree less often than the target. A query with only a few new rows never gets past step 1, and then costs a little more than the large model alone.
 
 - `SET ai_if_target = 0.9;` trusts the small model sooner.
 - `SET ai_if_calibration_rows = 100;` learns from more rows.
