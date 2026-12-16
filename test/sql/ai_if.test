@@ -83,3 +83,16 @@ statement error
 SELECT ai_if('a review', 'The review is positive');
 ----
 ai_if_mode 'cascade' is not written yet
+
+statement ok
+SET ai_if_mode = 'large';
+
+# A mistyped marker is an error, so it cannot make a test pass by accident
+foreach marker small=abc small= small=1.5 large=maybe
+
+statement error
+SELECT ai_if_prob('[${marker}] a review', 'p'), ai_if('[${marker}] a review', 'p');
+----
+the mock does not understand
+
+endloop

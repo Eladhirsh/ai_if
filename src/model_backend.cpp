@@ -1,5 +1,6 @@
 #include "model_backend.hpp"
 
+#include "duckdb/common/operator/cast_operators.hpp"
 #include "duckdb/common/string_util.hpp"
 #include "ollama_backend.hpp"
 
@@ -18,32 +19,39 @@ public:
 			throw InvalidInputException("the mock model failed");
 		}
 		auto marker = FindMarker(text, size == ModelSize::SMALL ? "small" : "large");
-		if (marker.empty()) {
+		if (!marker) {
 			return HasPositiveWord(text) ? 0.9 : 0.1;
 		}
-		if (marker == "unreadable") {
+		if (*marker == "unreadable") {
 			return nullopt;
 		}
-		if (marker == "yes") {
+		if (*marker == "yes") {
 			return 1.0;
 		}
-		if (marker == "no") {
+		if (*marker == "no") {
 			return 0.0;
 		}
-		return std::stod(marker);
+		double p_yes;
+		if (!TryCast::Operation<string_t, double>(string_t(*marker), p_yes) || !(p_yes >= 0 && p_yes <= 1)) {
+			throw InvalidInputException("the mock does not understand the marker value '%s'", *marker);
+		}
+		return p_yes;
 	}
 
 private:
-	//! The value in [name=value], or an empty string
-	static string FindMarker(const string &text, const string &name) {
+	//! The value in [name=value], if the text has that marker
+	static optional<string> FindMarker(const string &text, const string &name) {
 		auto prefix = "[" + name + "=";
 		auto start = text.find(prefix);
 		if (start == string::npos) {
-			return "";
+			return nullopt;
 		}
 		start += prefix.size();
 		auto end = text.find(']', start);
-		return end == string::npos ? "" : text.substr(start, end - start);
+		if (end == string::npos) {
+			return nullopt;
+		}
+		return text.substr(start, end - start);
 	}
 
 	static bool HasPositiveWord(const string &text) {
