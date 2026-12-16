@@ -2,16 +2,29 @@
 
 A DuckDB extension that adds `ai_if(text, condition)`, a semantic filter answered by local Ollama models.
 
-This is work in progress for COMS W4111. `ai_if` works with one model at a time. The cascade is not written yet, so choose a mode first. The design is in [PLAN.md](PLAN.md).
+This is work in progress for COMS W4111. The benchmark and the full README come next. The design is in [PLAN.md](PLAN.md).
 
 ```sql
-SET ai_if_mode = 'large';  -- or 'small'
 SELECT ai_if('I loved every page.', 'The review is positive');
 ```
 
 This needs [Ollama](https://ollama.com) 0.12.11 or later, with `qwen2.5:0.5b` and `qwen2.5:7b` pulled.
 
 `SELECT * FROM ai_if_stats();` shows how many rows each condition needed, and how many calls each model got in this session.
+
+## The cascade
+
+A large model answers better, and a small one answers faster. `ai_if` uses both:
+
+1. Both models answer the first 64 rows of a query, and the large model's answer counts.
+2. From those pairs, `ai_if` learns two cutoffs for the small model's probability of yes. At `hi` or above the small model's yes can be trusted, and at `lo` or below its no can. Trusted means that it agreed with the large model on at least 95% of the rows on that side, with at least 10 rows there.
+3. After that the small model answers every row it can be trusted with. The large model answers the rest.
+
+The cutoffs come from a small sample, so they are an estimate and not a guarantee. On the remaining rows the two models can agree less often than the target.
+
+- `SET ai_if_target = 0.9;` trusts the small model sooner.
+- `SET ai_if_calibration_rows = 100;` learns from more rows.
+- `SET ai_if_mode = 'large';` or `'small'` uses one model for everything.
 
 ## The decision cache
 
