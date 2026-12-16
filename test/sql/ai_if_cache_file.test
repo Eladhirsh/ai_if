@@ -137,6 +137,15 @@ SELECT ai_if_prob('a', 'p');
 ----
 <REGEX>:.*no_such_directory/cache.jsonl.*ai_if_cache_path.*
 
+# The same for one that cannot be read, such as a directory
+statement ok
+SET ai_if_cache_path = '{TEST_DIR}';
+
+statement error
+SELECT ai_if_prob('a', 'p');
+----
+<REGEX>:.*ai_if cannot use its cache file.*ai_if_cache_path.*
+
 query I
 SELECT count(*) FROM ai_if_stats();
 ----

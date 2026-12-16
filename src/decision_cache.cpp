@@ -60,14 +60,31 @@ shared_ptr<DecisionCache> DecisionCache::Get(ClientContext &context, const strin
 	return cache;
 }
 
-void DecisionCache::Load(ClientContext &context) {
-	string text;
-	auto file = FileSystem::GetFileSystem(context).OpenFile(path, FileFlags::FILE_FLAGS_READ |
-	                                                                  FileFlags::FILE_FLAGS_NULL_IF_NOT_EXISTS);
-	if (file) {
-		text.resize(file->GetFileSize());
-		text.resize(NumericCast<idx_t>(file->Read(&text[0], text.size())));
+//! Adds the way out to an error about the file
+static IOException CannotUseFile(const std::exception &ex) {
+	return IOException("ai_if cannot use its cache file: %s. Choose another with SET ai_if_cache_path, or SET "
+	                   "ai_if_cache = false",
+	                   ErrorData(ex).RawMessage());
+}
+
+//! The whole file, or an empty string if there is none yet
+static string ReadFile(ClientContext &context, const string &path) {
+	try {
+		string text;
+		auto file = FileSystem::GetFileSystem(context).OpenFile(path, FileFlags::FILE_FLAGS_READ |
+		                                                                  FileFlags::FILE_FLAGS_NULL_IF_NOT_EXISTS);
+		if (file) {
+			text.resize(file->GetFileSize());
+			text.resize(NumericCast<idx_t>(file->Read(&text[0], text.size())));
+		}
+		return text;
+	} catch (std::exception &ex) {
+		throw CannotUseFile(ex);
 	}
+}
+
+void DecisionCache::Load(ClientContext &context) {
+	auto text = ReadFile(context, path);
 	for (auto &line : StringUtil::Split(text, '\n')) {
 		string key;
 		Decision decision;
@@ -90,9 +107,7 @@ void DecisionCache::Write(ClientContext &context, const string &text, FileOpenFl
 		auto data = text;
 		file->Write(&data[0], data.size());
 	} catch (std::exception &ex) {
-		throw IOException("ai_if cannot write its cache: %s. Choose another file with SET ai_if_cache_path, or SET "
-		                  "ai_if_cache = false",
-		                  ErrorData(ex).RawMessage());
+		throw CannotUseFile(ex);
 	}
 }
 
