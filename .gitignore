@@ -8,3 +8,5 @@ test/python/__pycache__/
 .Rhistory
 .ai_if_cache.jsonl
 .cache
+data/
+__pycache__/
