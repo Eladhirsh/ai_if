@@ -170,11 +170,19 @@ optional<Decision> DecisionCache::Find(const string &key) {
 
 Decision DecisionCache::Remember(ClientContext &context, const string &key, const Decision &decision) {
 	lock_guard<mutex> guard(lock);
-	auto entry = decisions.emplace(key, decision);
-	if (entry.second) {
-		Write(context, WriteLine(key, decision), FileFlags::FILE_FLAGS_APPEND);
+	auto entry = decisions.find(key);
+	if (entry != decisions.end()) {
+		return entry->second;
 	}
-	return entry.first->second;
+	try {
+		Write(context, WriteLine(key, decision), FileFlags::FILE_FLAGS_APPEND);
+	} catch (...) {
+		// The line may be cut off. The next query loads the file again, which repairs that.
+		loaded = false;
+		throw;
+	}
+	decisions.emplace(key, decision);
+	return decision;
 }
 
 static void ClearCacheFunction(DataChunk &args, ExpressionState &state, Vector &result) {
