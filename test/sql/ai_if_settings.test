@@ -50,3 +50,14 @@ statement ok
 SET ai_if_url = '${url}';
 
 endloop
+
+# The cache is on unless the user turns it off
+query I
+SELECT current_setting('ai_if_cache');
+----
+true
+
+statement error
+SET ai_if_cache = NULL;
+----
+cannot be NULL

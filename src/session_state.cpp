@@ -35,6 +35,7 @@ static unique_ptr<FunctionData> BindStats(ClientContext &, TableFunctionBindInpu
 	};
 	add_column("condition", LogicalType::VARCHAR);
 	add_column("rows", LogicalType::BIGINT);
+	add_column("cache_hits", LogicalType::BIGINT);
 	add_column("small_calls", LogicalType::BIGINT);
 	add_column("large_calls", LogicalType::BIGINT);
 	add_column("unreadable", LogicalType::BIGINT);
@@ -56,6 +57,7 @@ static void ScanStats(ClientContext &, TableFunctionInput &input, DataChunk &out
 		idx_t column = 0;
 		output.data[column++].Append(Value(scan.next->first));
 		output.data[column++].Append(Value::BIGINT(NumericCast<int64_t>(counts.rows)));
+		output.data[column++].Append(Value::BIGINT(NumericCast<int64_t>(counts.cache_hits)));
 		output.data[column++].Append(Value::BIGINT(NumericCast<int64_t>(counts.small_calls)));
 		output.data[column++].Append(Value::BIGINT(NumericCast<int64_t>(counts.large_calls)));
 		output.data[column++].Append(Value::BIGINT(NumericCast<int64_t>(counts.unreadable)));

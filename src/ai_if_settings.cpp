@@ -30,6 +30,12 @@ static void CheckMode(ClientContext &, SetScope, Value &parameter) {
 	CheckChoice("ai_if_mode", {"small", "large", "cascade"}, parameter);
 }
 
+static void CheckNotNull(ClientContext &, SetScope, Value &parameter) {
+	if (parameter.IsNull()) {
+		throw InvalidInputException("This ai_if setting cannot be NULL");
+	}
+}
+
 static void CheckUrl(ClientContext &, SetScope, Value &parameter) {
 	// http://, a name or a bracketed IPv6 address, an optional port, and at most one slash
 	static const std::regex URL(R"(http://([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(:([0-9]{1,5}))?/?)");
@@ -54,14 +60,20 @@ void AiIfSettings::Register(ExtensionLoader &loader) {
 	                          LogicalType::VARCHAR, Value("cascade"), CheckMode);
 	config.AddExtensionOption("ai_if_small_model", "The cheap model", LogicalType::VARCHAR, Value("qwen2.5:0.5b"));
 	config.AddExtensionOption("ai_if_large_model", "The reference model", LogicalType::VARCHAR, Value("qwen2.5:7b"));
+	config.AddExtensionOption("ai_if_cache", "Remember what the models said, and do not ask again",
+	                          LogicalType::BOOLEAN, Value::BOOLEAN(true), CheckNotNull);
 }
 
-static string ReadString(ClientContext &context, const string &name) {
+static Value ReadValue(ClientContext &context, const string &name) {
 	Value value;
 	if (!context.TryGetCurrentSetting(Identifier(name), value) || value.IsNull()) {
 		throw InvalidInputException("The setting %s has no value", name);
 	}
-	return value.ToString();
+	return value;
+}
+
+static string ReadString(ClientContext &context, const string &name) {
+	return ReadValue(context, name).ToString();
 }
 
 AiIfSettings AiIfSettings::Read(ClientContext &context) {
@@ -72,6 +84,7 @@ AiIfSettings AiIfSettings::Read(ClientContext &context) {
 	settings.mode = mode == "small" ? AiIfMode::SMALL : mode == "large" ? AiIfMode::LARGE : AiIfMode::CASCADE;
 	settings.small_model = ReadString(context, "ai_if_small_model");
 	settings.large_model = ReadString(context, "ai_if_large_model");
+	settings.use_cache = BooleanValue::Get(ReadValue(context, "ai_if_cache"));
 	return settings;
 }
 

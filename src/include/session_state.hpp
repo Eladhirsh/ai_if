@@ -13,9 +13,11 @@ class ExtensionLoader;
 struct ConditionStats {
 	//! Rows that needed an answer. A row with a NULL argument does not.
 	idx_t rows = 0;
+	//! Rows answered without asking a model
+	idx_t cache_hits = 0;
 	idx_t small_calls = 0;
 	idx_t large_calls = 0;
-	//! Answers that were neither yes nor no
+	//! Model answers that were neither yes nor no
 	idx_t unreadable = 0;
 	//! Time spent waiting for models, added up over all threads
 	double model_seconds = 0;

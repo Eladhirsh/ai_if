@@ -1,5 +1,6 @@
 #include "ai_if_function.hpp"
 
+#include "decision_cache.hpp"
 #include "duckdb/common/vector/string_vector.hpp"
 #include "duckdb/common/vector_operations/binary_executor.hpp"
 #include "duckdb/common/vector_operations/ternary_executor.hpp"
@@ -15,32 +16,57 @@
 
 namespace duckdb {
 
-//! Asks the models about one chunk of rows, and counts what that takes
-class CountingModels {
+//! Answers questions about one chunk of rows, from the cache if it can, and counts what that takes
+class CachedModels {
 public:
-	CountingModels(ClientContext &context, const AiIfSettings &settings)
-	    : session(SessionState::Get(context)), backend(ModelBackend::Create(settings)) {
+	CachedModels(ClientContext &context, const AiIfSettings &settings_p)
+	    : settings(settings_p), session(SessionState::Get(context)), backend(ModelBackend::Create(settings)) {
+		if (settings.use_cache) {
+			cache = DecisionCache::Get(context);
+		}
 	}
 
 	//! The model's probability of yes, or nothing if its answer was neither yes nor no
 	optional<double> AskProbability(ModelSize size, const string &text, const string &condition) {
-		session->Count(condition, [&](ConditionStats &counts) {
-			counts.rows++;
-			(size == ModelSize::SMALL ? counts.small_calls : counts.large_calls)++;
-		});
-		auto start = std::chrono::steady_clock::now();
-		auto p_yes = backend->AskProbability(size, text, condition);
-		std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
-		session->Count(condition, [&](ConditionStats &counts) {
-			counts.unreadable += p_yes ? 0 : 1;
-			counts.model_seconds += elapsed.count();
-		});
-		return p_yes;
+		session->Count(condition, [](ConditionStats &counts) { counts.rows++; });
+		if (!cache) {
+			return AskModel(size, text, condition).p_yes;
+		}
+		auto key = CacheKey(size, text, condition);
+		auto known = cache->Find(key);
+		if (known) {
+			session->Count(condition, [](ConditionStats &counts) { counts.cache_hits++; });
+			return known->p_yes;
+		}
+		return cache->Remember(key, AskModel(size, text, condition)).p_yes;
 	}
 
 private:
+	Decision AskModel(ModelSize size, const string &text, const string &condition) {
+		session->Count(condition, [&](ConditionStats &counts) {
+			(size == ModelSize::SMALL ? counts.small_calls : counts.large_calls)++;
+		});
+		auto start = std::chrono::steady_clock::now();
+		Decision decision {backend->AskProbability(size, text, condition)};
+		std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+		session->Count(condition, [&](ConditionStats &counts) {
+			counts.unreadable += decision.p_yes ? 0 : 1;
+			counts.model_seconds += elapsed.count();
+		});
+		return decision;
+	}
+
+	string CacheKey(ModelSize size, const string &text, const string &condition) const {
+		return DecisionCache::Key({settings.backend == AiIfBackend::MOCK ? "mock" : "ollama",
+		                           size == ModelSize::SMALL ? settings.small_model : settings.large_model,
+		                           to_string(PROMPT_VERSION), condition, text});
+	}
+
+	AiIfSettings settings;
 	shared_ptr<SessionState> session;
 	unique_ptr<ModelBackend> backend;
+	//! Empty if the cache is turned off
+	shared_ptr<DecisionCache> cache;
 };
 
 //! DuckDB answers NULL for a NULL argument by itself, so the models only see real text and conditions
@@ -51,7 +77,7 @@ static void AiIfFunction(DataChunk &args, ExpressionState &state, Vector &result
 		    "ai_if_mode 'cascade' is not written yet. Use SET ai_if_mode = 'small' or SET ai_if_mode = 'large'.");
 	}
 	auto size = settings.mode == AiIfMode::SMALL ? ModelSize::SMALL : ModelSize::LARGE;
-	CountingModels models(state.GetContext(), settings);
+	CachedModels models(state.GetContext(), settings);
 
 	BinaryExecutor::Execute<string_t, string_t, bool>(
 	    args.data[0], args.data[1], result, args.size(), [&](string_t text, string_t condition) -> optional<bool> {
@@ -65,7 +91,7 @@ static void AiIfFunction(DataChunk &args, ExpressionState &state, Vector &result
 
 //! The small model's probability of yes, whatever the mode
 static void AiIfProbFunction(DataChunk &args, ExpressionState &state, Vector &result) {
-	CountingModels models(state.GetContext(), AiIfSettings::Read(state.GetContext()));
+	CachedModels models(state.GetContext(), AiIfSettings::Read(state.GetContext()));
 
 	BinaryExecutor::Execute<string_t, string_t, double>(
 	    args.data[0], args.data[1], result, args.size(), [&](string_t text, string_t condition) {
