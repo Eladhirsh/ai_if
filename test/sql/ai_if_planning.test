@@ -71,6 +71,9 @@ true
 statement ok
 SET ai_if_mode = 'large';
 
+statement ok
+SELECT ai_if_reset_stats();
+
 # Planning a query never asks the model, even when both arguments are constants. DuckDB would otherwise work the
 # answer out while planning, and try a failing model several times.
 query II
@@ -92,6 +95,11 @@ EXPLAIN SELECT content FROM one_review WHERE ai_if_prob(content, 'The review is 
 ----
 physical_plan	<REGEX>:.*ai_if_prob\(.*
 
+query I
+SELECT count(*) FROM ai_if_stats();
+----
+0
+
 # A filter outside a view still runs before the ai_if inside it
 statement ok
 CREATE VIEW answers AS SELECT id, ai_if(content, 'The review is positive') AS positive FROM reviews;
@@ -101,3 +109,31 @@ SELECT id, positive FROM answers WHERE id <> 2 ORDER BY id;
 ----
 1	true
 3	false
+
+query I
+SELECT rows FROM ai_if_stats();
+----
+2
+
+# Nothing is asked about rows that a cheap filter removes, in either order
+statement ok
+CREATE TABLE numbers AS SELECT range AS id, range % 10 AS digit, '[large=yes] ' || range AS content FROM range(5000);
+
+statement ok
+SELECT ai_if_reset_stats();
+
+query I
+SELECT count(*) FROM numbers WHERE ai_if(content, 'one column') AND digit < 3;
+----
+1500
+
+query I
+SELECT count(*) FROM numbers WHERE ai_if(content, 'two columns') AND digit < id % 7;
+----
+1496
+
+query III
+SELECT condition, rows, large_calls FROM ai_if_stats();
+----
+one column	1500	1500
+two columns	1496	1496
