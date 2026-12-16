@@ -100,7 +100,7 @@ For each condition in a query, keep one shared state object, protected by a mute
 - The backend is in the key so mock answers can never be served as real ones. Each test uses its own temporary cache path.
 - The final cascade answer is cached because cutoffs are learned per query. Without it, the same row could get a different answer under another filter or thread order.
 - In memory: a hash map behind a mutex, shared by all connections to the database. On disk: an append-only JSONL file at `ai_if_cache_path`, loaded on first use. Each answer is written as soon as it arrives, so an interrupted query keeps what it paid for.
-- Whether the file can be used is checked before the first model call. A file with other contents is refused, so that neither an append nor `ai_if_clear_cache()` can damage it.
+- Whether the file can be used is checked before the first model call. A file with other contents is refused, both when it is loaded and before `ai_if_clear_cache()` empties it.
 - If two threads ask the same question at the same time, both calls are made and the first answer is kept for both.
 - Do not write to DuckDB tables from inside the scalar function.
 - A rerun of the same query makes zero model calls and returns the same rows, which addresses run-to-run variance (unit 9).
