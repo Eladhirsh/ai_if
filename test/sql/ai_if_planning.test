@@ -82,3 +82,22 @@ query II
 EXPLAIN SELECT id FROM reviews WHERE ai_if_prob('a great ' || 'review', 'The review is positive') > 0.5;
 ----
 physical_plan	<REGEX>:.*ai_if_prob\(.*
+
+# The same when a column holds a single short value, which DuckDB treats like a constant
+statement ok
+CREATE TABLE one_review AS SELECT 'bad' AS content;
+
+query II
+EXPLAIN SELECT content FROM one_review WHERE ai_if(content, 'The review is positive');
+----
+physical_plan	<REGEX>:.*ai_if\(.*
+
+# A filter outside a view still runs before the ai_if inside it
+statement ok
+CREATE VIEW answers AS SELECT id, ai_if(content, 'The review is positive') AS positive FROM reviews;
+
+query II
+SELECT id, positive FROM answers WHERE id <> 2 ORDER BY id;
+----
+1	true
+3	false

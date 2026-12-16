@@ -46,18 +46,8 @@ static void DebugPYesFunction(DataChunk &args, ExpressionState &state, Vector &r
 	                                         [](string_t reply) { return ParseYesProbability(reply.GetString()); });
 }
 
-//! Puts the call behind DuckDB's barrier, so the filters next to it run first and remove rows before they cost a call.
-//! Also keeps DuckDB from calling the model while it plans the query.
-static unique_ptr<Expression> PlanModelCall(FunctionBindExpressionInput &input) {
-	bool constant = true;
-	for (auto &argument : input.children) {
-		constant = constant && argument->IsFoldable();
-	}
-	if (constant) {
-		// DuckDB works out constant calls while planning, and tries a failing one several times. Volatile calls wait
-		// until the query runs.
-		input.bound_function.SetStability(FunctionStability::VOLATILE);
-	}
+//! Puts the call behind DuckDB's barrier, so the filters next to it run first and remove rows before they cost a call
+static unique_ptr<Expression> RunAfterOtherFilters(FunctionBindExpressionInput &input) {
 	return ExpressionBarrier::Wrap(
 	    make_uniq<BoundFunctionExpression>(input.bound_function, std::move(input.children), nullptr));
 }
@@ -68,9 +58,9 @@ static void RegisterModelFunction(ExtensionLoader &loader, const char *name, Log
 	                              std::move(return_type), std::move(function));
 	// A model call can time out. Without this DuckDB reports that as an internal error.
 	model_function.SetFallible();
-	// The answer depends on the settings, so DuckDB may reuse it within a query but not across queries.
-	model_function.SetStability(FunctionStability::CONSISTENT_WITHIN_QUERY);
-	model_function.SetBindExpressionCallback(PlanModelCall);
+	// DuckDB works out any other call on constants while it plans, and tries a failing one several times.
+	model_function.SetStability(FunctionStability::VOLATILE);
+	model_function.SetBindExpressionCallback(RunAfterOtherFilters);
 	loader.RegisterFunction(std::move(model_function));
 }
 
