@@ -51,8 +51,7 @@ static void DebugPYesFunction(DataChunk &args, ExpressionState &state, Vector &r
 //! Shows tests the request that Ollama gets
 static void DebugRequestFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	TernaryExecutor::Execute<string_t, string_t, string_t, string_t>(
-	    args.data[0], args.data[1], args.data[2], result, args.size(),
-	    [&](string_t model, string_t text, string_t condition) {
+	    args.data[0], args.data[1], args.data[2], result, [&](string_t model, string_t text, string_t condition) {
 		    return StringVector::AddString(result,
 		                                   BuildRequest(model.GetString(), text.GetString(), condition.GetString()));
 	    });
