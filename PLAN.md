@@ -36,7 +36,7 @@ Existing DuckDB extensions already call LLMs from SQL: flock (`llm_filter`), ope
 - **Data:** Amazon review polarity from Hugging Face (`fancyzhx/amazon_polarity`, test split, columns `label` with 0 negative and 1 positive, `title`, `content`). Read once with DuckDB's `hf://` support and saved as a small local Parquet sample.
 - **Test condition:** `'The review is positive'`, scored against `label = 1`.
 - **HTTP and JSON:** use the copies DuckDB already bundles. cpp-httplib is in `duckdb/third_party/httplib` (add that include directory in `CMakeLists.txt`, as the open_prompt extension does), and yyjson is in `duckdb/third_party/yyjson` (namespace `duckdb_yyjson`). Plain HTTP to localhost needs no OpenSSL, so remove the template's OpenSSL dependency from `vcpkg.json` and `CMakeLists.txt`.
-- **Testing without a model:** a `mock` backend selected with a setting, so the sqllogictests and the template's GitHub Actions CI pass without Ollama. The mock reads markers written into the test text, so tests control exactly what each model "says": `[small=0.83]` sets the small model's probability of yes and `[large=yes]` or `[large=no]` sets the large model's answer. `[small=unreadable]` and `[large=unreadable]` give an answer that is neither, and `[error]` makes the call fail. Text with no marker falls back to a keyword rule (yes if it contains a word from a short positive list). This makes the cascade's calibration and routing testable row by row.
+- **Testing without a model:** a `mock` backend selected with a setting, so the sqllogictests and the template's GitHub Actions CI pass without Ollama. The mock reads markers written into the test text, so tests control exactly what each model "says": `[small=0.83]` sets the small model's probability of yes and `[large=yes]` or `[large=no]` sets the large model's answer. `[small=unreadable]` and `[large=unreadable]` give an answer that is neither, `[error]` makes the call fail, and `[slow]` makes it take 10 milliseconds. Text with no marker falls back to a keyword rule (yes if it contains a word from a short positive list). This makes the cascade's calibration and routing testable row by row.
 
 ## SQL surface
 
@@ -44,9 +44,9 @@ Existing DuckDB extensions already call LLMs from SQL: flock (`llm_filter`), ope
 |---|---|---|
 | `ai_if(text, condition)` | scalar, BOOLEAN | The operator. Mode and models come from settings. |
 | `ai_if_prob(text, condition)` | scalar, DOUBLE | The small model's probability of yes. Useful for the demo and for debugging calibration. |
-| `ai_if_stats()` | table function | One row per condition seen in this session: rows evaluated, cache hits, small calls, large calls, calibration rows, learned thresholds, time spent in model calls. |
-| `ai_if_reset_stats()` | scalar or pragma | Clears the counters. |
-| `ai_if_clear_cache()` | scalar or pragma | Empties the decision cache. |
+| `ai_if_stats()` | table function | One row per condition seen in this session: rows that needed an answer, cache hits, small calls, large calls, unreadable answers, seconds spent in model calls. Phase 4 adds calibration rows and learned thresholds. |
+| `ai_if_reset_stats()` | scalar, BOOLEAN | Clears the counters. |
+| `ai_if_clear_cache()` | scalar, BOOLEAN | Empties the decision cache, in memory and on disk. |
 
 Settings, registered as extension options and changed with `SET`:
 
@@ -95,11 +95,13 @@ For each condition in a query, keep one shared state object, protected by a mute
 ## The decision cache
 
 - Two kinds of entry, both keyed by SHA-256 over length-prefixed parts:
-  - model answer: backend, model, `PROMPT_VERSION`, condition, text. Value: `p_yes` and the answer.
+  - model answer: backend, model, `PROMPT_VERSION`, condition, text. Value: `p_yes`, or null for an unreadable answer. The answer follows from it.
   - final cascade answer: backend, both models, target, calibration rows, `PROMPT_VERSION`, condition, text. Value: the answer.
 - The backend is in the key so mock answers can never be served as real ones. Each test uses its own temporary cache path.
 - The final cascade answer is cached because cutoffs are learned per query. Without it, the same row could get a different answer under another filter or thread order.
-- In memory: a hash map behind a mutex. On disk: an append-only JSONL file at `ai_if_cache_path`, loaded on first use.
+- In memory: a hash map behind a mutex, shared by all connections to the database. On disk: an append-only JSONL file at `ai_if_cache_path`, loaded on first use. Each answer is written as soon as it arrives, so an interrupted query keeps what it paid for.
+- Whether the file can be used is checked before the first model call. A file with other contents is refused, so that neither an append nor `ai_if_clear_cache()` can damage it.
+- If two threads ask the same question at the same time, both calls are made and the first answer is kept for both.
 - Do not write to DuckDB tables from inside the scalar function.
 - A rerun of the same query makes zero model calls and returns the same rows, which addresses run-to-run variance (unit 9).
 
@@ -107,7 +109,7 @@ For each condition in a query, keep one shared state object, protected by a mute
 
 Requests go out one at a time per DuckDB thread. Sending several at once was measured on this laptop and did not help: the 7B model took 281 ms per row with 1 request in flight and 283 ms with 8, with `OLLAMA_NUM_PARALLEL=8`. These calls are almost all prompt reading, which already fills the GPU. The README reports this measurement.
 
-- Check for a DuckDB interrupt before every request, so Ctrl-C works inside a chunk. All 500 sample rows arrive as one chunk.
+- Check for a DuckDB interrupt before every request, so Ctrl-C and `max_execution_time` work inside a chunk. All 500 sample rows arrive as one chunk.
 - Set a request timeout. Timeouts and HTTP errors raise a clear DuckDB error that names the model and URL.
 - NULL text or NULL condition returns NULL without a model call.
 - A text too long for the model's context raises an error. By default Ollama would cut it and answer from the rest.
@@ -122,8 +124,8 @@ src/ai_if_function.cpp    per-chunk flow: NULLs, cache, routing
 src/model_backend.cpp     chooses the backend, and holds the mock
 src/ollama_backend.cpp    Ollama client and probability parsing
 src/cascade.cpp           threshold selection and routing, no I/O
-src/decision_cache.cpp    memory map and JSONL file
-src/session_state.cpp     counters and per-query calibration
+src/decision_cache.cpp    memory map and JSONL file, ai_if_clear_cache
+src/session_state.cpp     counters, ai_if_stats, and per-query calibration
 ```
 
 ## Working method: test-driven, with gstack

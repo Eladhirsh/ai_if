@@ -2,7 +2,7 @@
 
 A DuckDB extension that adds `ai_if(text, condition)`, a semantic filter answered by local Ollama models.
 
-This is work in progress for COMS W4111. `ai_if` works with one model at a time. The cascade, the decision cache and the stats are not written yet, so choose a mode first. The design is in [PLAN.md](PLAN.md).
+This is work in progress for COMS W4111. `ai_if` works with one model at a time. The cascade is not written yet, so choose a mode first. The design is in [PLAN.md](PLAN.md).
 
 ```sql
 SET ai_if_mode = 'large';  -- or 'small'
@@ -10,6 +10,18 @@ SELECT ai_if('I loved every page.', 'The review is positive');
 ```
 
 This needs [Ollama](https://ollama.com) 0.12.11 or later, with `qwen2.5:0.5b` and `qwen2.5:7b` pulled.
+
+`SELECT * FROM ai_if_stats();` shows how many rows each condition needed, and how many calls each model got in this session.
+
+## The decision cache
+
+Every answer is kept in `.ai_if_cache.jsonl` in the current directory, so running a query again makes no model calls and returns the same rows. The file holds hashes and probabilities, not your text.
+
+- `SET ai_if_cache_path = 'other.jsonl';` uses another file.
+- `SET ai_if_cache = false;` asks the models every time.
+- `SELECT ai_if_clear_cache();` empties the cache. Do this after pulling a new version of a model under the same name, because the cache knows models only by name.
+
+Ctrl-C stops a query after the model call that is running. The answers it already has stay in the cache.
 
 ## Build and test
 
