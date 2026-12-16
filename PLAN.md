@@ -67,7 +67,7 @@ Settings, registered as extension options and changed with `SET`:
 1. **Prompt.** A fixed template, versioned with a constant (`PROMPT_VERSION = 1`) that goes into the cache key:
    - system: `Answer with exactly one word: yes or no.`
    - user: `Condition: {condition}\nText: {text}\nDoes the condition hold for the text?`
-2. **Request.** `POST /api/chat` with `stream: false`, `think: false`, `options: {temperature: 0, num_predict: 1}`, `logprobs: true`, `top_logprobs: 10`. Ollama returns log probabilities since v0.12.11 and allows `top_logprobs` from 0 to 20.
+2. **Request.** `POST /api/chat` with `stream: false`, `think: false`, `truncate: false`, `options: {temperature: 0, num_predict: 1}`, `logprobs: true`, `top_logprobs: 10`. Ollama returns log probabilities since v0.12.11 and allows `top_logprobs` from 0 to 20.
 3. **Probability of yes.** From the first generated token's `top_logprobs`, sum `exp(logprob)` over tokens that match `yes` after trimming spaces and ignoring case, and the same for `no`. Then `p_yes = yes / (yes + no)`. If neither appears, the answer is unreadable, and is counted in the stats. In the cascade, an unreadable small answer sends the row to the large model. In `small` mode it returns NULL, so that mode never calls the large model. An unreadable large answer returns NULL. (The generated text is no help: with one generated token it is the top token, which was already checked.)
 4. **Decision.** `answer = p_yes >= 0.5`.
 
@@ -110,6 +110,7 @@ Requests go out one at a time per DuckDB thread. Sending several at once was mea
 - Check for a DuckDB interrupt before every request, so Ctrl-C works inside a chunk. All 500 sample rows arrive as one chunk.
 - Set a request timeout. Timeouts and HTTP errors raise a clear DuckDB error that names the model and URL.
 - NULL text or NULL condition returns NULL without a model call.
+- A text too long for the model's context raises an error. By default Ollama would cut it and answer from the rest.
 - Never hold the shared state mutex during a model call.
 
 ## File layout
