@@ -188,3 +188,50 @@ SELECT condition, calibration_rows FROM ai_if_stats() ORDER BY condition;
 ----
 one	40
 two	20
+
+# A model that cannot judge the texts teaches nothing. After as many such rows as calibration takes, it is given up.
+statement ok
+CREATE TABLE unreadable AS SELECT '[small=unreadable] [large=yes]' AS content FROM range(50);
+
+statement ok
+SELECT ai_if_reset_stats();
+
+query I
+SELECT count(*) FROM unreadable WHERE ai_if(content, 'p');
+----
+50
+
+query III
+SELECT small_calls, large_calls, calibration_rows FROM ai_if_stats();
+----
+20	50	0
+
+# All chunks and all threads of a query learn together. Rows that are under way on other threads can add a few.
+statement ok
+CREATE TABLE many AS
+SELECT CASE WHEN range % 2 = 0 THEN '[small=0.9] [large=yes]' ELSE '[small=0.1] [large=no]' END AS content
+FROM range(300000);
+
+# Enough rows that both sides get their 10, however the threads take turns
+statement ok
+SET ai_if_calibration_rows = 40;
+
+foreach threads 1 4
+
+statement ok
+SET threads = {threads};
+
+statement ok
+SELECT ai_if_reset_stats();
+
+query I
+SELECT count(*) FROM many WHERE ai_if(content, 'p');
+----
+150000
+
+query II
+SELECT calibration_rows BETWEEN 40 AND 39 + {threads}, small_decided = rows - calibration_rows FROM ai_if_stats();
+----
+true	true
+
+endloop

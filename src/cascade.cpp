@@ -51,9 +51,20 @@ optional<Cutoffs> Calibration::Add(const CalibrationRow &row, idx_t rows_needed,
 		return nullopt;
 	}
 	rows.push_back(row);
-	if (rows.size() >= rows_needed) {
-		cutoffs = ChooseCutoffs(std::move(rows), target);
+	return rows.size() >= rows_needed ? Finish(target) : nullopt;
+}
+
+optional<Cutoffs> Calibration::AddUnreadable(idx_t rows_needed, double target) {
+	lock_guard<mutex> guard(lock);
+	if (cutoffs) {
+		return nullopt;
 	}
+	unreadable++;
+	return unreadable >= rows_needed ? Finish(target) : nullopt;
+}
+
+optional<Cutoffs> Calibration::Finish(double target) {
+	cutoffs = ChooseCutoffs(std::move(rows), target);
 	return cutoffs;
 }
 

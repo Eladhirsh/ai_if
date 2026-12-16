@@ -104,15 +104,15 @@ private:
 	optional<bool> Calibrate(Calibration &calibration, const string &text, const string &condition) {
 		auto p_small = AskProbability(ModelSize::SMALL, text, condition);
 		auto answer = IsYes(AskProbability(ModelSize::LARGE, text, condition));
-		if (p_small && answer) {
-			auto learned = calibration.Add({*p_small, *answer}, settings.calibration_rows, settings.target);
-			session->Count(condition, [&](ConditionStats &counts) {
-				counts.calibration_rows++;
-				if (learned) {
-					counts.cutoffs = *learned;
-				}
-			});
-		}
+		bool readable = p_small && answer;
+		auto learned = readable ? calibration.Add({*p_small, *answer}, settings.calibration_rows, settings.target)
+		                        : calibration.AddUnreadable(settings.calibration_rows, settings.target);
+		session->Count(condition, [&](ConditionStats &counts) {
+			counts.calibration_rows += readable ? 1 : 0;
+			if (learned) {
+				counts.cutoffs = *learned;
+			}
+		});
 		return answer;
 	}
 

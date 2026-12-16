@@ -38,13 +38,19 @@ class Calibration {
 public:
 	//! Adds a row. With enough rows, chooses the cutoffs and returns them, which happens once.
 	optional<Cutoffs> Add(const CalibrationRow &row, idx_t rows_needed, double target);
+	//! Counts a row that a model could not judge. After as many of them as rows are needed, calibration ends with what
+	//! there is, so that a model that never says yes or no is not asked forever.
+	optional<Cutoffs> AddUnreadable(idx_t rows_needed, double target);
 
 	//! Nothing until there are enough rows
 	optional<Cutoffs> Learned();
 
 private:
+	optional<Cutoffs> Finish(double target);
+
 	mutex lock;
 	vector<CalibrationRow> rows;
+	idx_t unreadable = 0;
 	optional<Cutoffs> cutoffs;
 };
 
