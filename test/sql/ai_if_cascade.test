@@ -29,3 +29,161 @@ query IIIIIII
 SELECT rows, small_calls, large_calls, unreadable, calibration_rows, lo, hi FROM ai_if_stats();
 ----
 4	4	4	2	2	NULL	NULL
+
+# Known pairs of answers, and the cutoffs they must lead to. Every condition is a case of its own.
+statement ok
+CREATE TABLE pairs(name VARCHAR, p_small DOUBLE, large VARCHAR, copies INTEGER);
+
+statement ok
+INSERT INTO pairs VALUES
+    ('clear', 0.9, 'yes', 10), ('clear', 0.1, 'no', 10),
+    -- The lowest cutoff for yes that still works is the best one. 19 right of 20 is exactly the target.
+    ('at_target', 0.9, 'yes', 10), ('at_target', 0.8, 'yes', 9), ('at_target', 0.7, 'no', 1), ('at_target', 0.6, 'no', 1),
+    -- Nine rows on a side are not enough to trust it
+    ('thin_yes', 0.9, 'yes', 9), ('thin_yes', 0.1, 'no', 11),
+    -- The small model is often wrong when it says yes
+    ('wrong_yes', 0.9, 'yes', 10), ('wrong_yes', 0.9, 'no', 2), ('wrong_yes', 0.1, 'no', 10),
+    -- The small model has it backwards
+    ('useless', 0.9, 'no', 10), ('useless', 0.1, 'yes', 10),
+    -- One mistake on each side still meets the target, so both sides reach past each other
+    ('overlap', 0.95, 'yes', 19), ('overlap', 0.9, 'yes', 1), ('overlap', 0.5, 'no', 1), ('overlap', 0.1, 'no', 20),
+    -- Everything is yes, so nothing is learned about no
+    ('only_yes', 0.9, 'yes', 10), ('only_yes', 0.2, 'yes', 10);
+
+statement ok
+CREATE TABLE cases AS SELECT name, format('[small={}] [large={}]', p_small, large) AS content FROM pairs, range(copies);
+
+statement ok
+SELECT ai_if_reset_stats();
+
+foreach name,size clear,20 at_target,21 thin_yes,20 wrong_yes,22 useless,20 overlap,41 only_yes,20
+
+statement ok
+SET ai_if_calibration_rows = {size};
+
+statement ok
+SELECT count(ai_if(content, '{name}')) FROM cases WHERE name = '{name}';
+
+endloop
+
+query IIII
+SELECT condition, calibration_rows, lo, hi FROM ai_if_stats() ORDER BY condition;
+----
+at_target	21	NULL	0.7
+clear	20	0.1	0.9
+only_yes	20	NULL	0.2
+overlap	41	0.9	0.5
+thin_yes	20	0.1	NULL
+useless	20	NULL	NULL
+wrong_yes	22	0.1	NULL
+
+# A lower target accepts more mistakes
+statement ok
+SET ai_if_target = 0.8;
+
+statement ok
+SET ai_if_calibration_rows = 22;
+
+statement ok
+SELECT count(ai_if(content, 'wrong_yes')) FROM cases WHERE name = 'wrong_yes';
+
+query II
+SELECT lo, hi FROM ai_if_stats() WHERE condition = 'wrong_yes';
+----
+0.1	0.9
+
+statement ok
+RESET ai_if_target;
+
+# After the first 20 rows the cutoffs are 0.1 and 0.9. At a cutoff or beyond it the small model decides alone, even where
+# the large one would disagree. Everything else goes to the large model.
+statement ok
+SET ai_if_calibration_rows = 20;
+
+# Rows come from one small table each time, because DuckDB may read the parts of a UNION ALL in any order.
+statement ok
+CREATE TABLE routed AS
+SELECT row_number() OVER () AS id, content FROM (
+    SELECT content FROM cases WHERE name = 'clear'
+    UNION ALL
+    VALUES ('[small=0.95] [large=no]'), ('[small=0.9] [large=no]'), ('[small=0.1] [large=yes]'),
+           ('[small=0.5] [large=yes]'), ('[small=0.5] [large=no]'), ('[small=unreadable] [large=yes]'),
+           ('[small=0.5] [large=unreadable]'));
+
+statement ok
+SELECT ai_if_reset_stats();
+
+statement ok
+CREATE TABLE routed_answers AS SELECT id, ai_if(content, 'routed') AS answer FROM routed;
+
+query II
+SELECT id, answer FROM routed_answers WHERE id > 20 ORDER BY id;
+----
+21	true
+22	true
+23	false
+24	true
+25	false
+26	true
+27	NULL
+
+query IIIII
+SELECT rows, calibration_rows, small_calls, large_calls, unreadable FROM ai_if_stats();
+----
+27	20	27	24	2
+
+# Where the cutoffs overlap, the large model decides
+statement ok
+SET ai_if_calibration_rows = 41;
+
+statement ok
+CREATE TABLE overlapped AS
+SELECT content FROM cases WHERE name = 'overlap' UNION ALL VALUES ('[small=0.7] [large=yes]'), ('[small=0.7] [large=no]');
+
+statement ok
+SELECT ai_if_reset_stats();
+
+query I
+SELECT count(*) FROM overlapped WHERE ai_if(content, 'overlap');
+----
+21
+
+query II
+SELECT small_calls, large_calls FROM ai_if_stats();
+----
+43	43
+
+# A small model that is trusted on neither side is not asked any more
+statement ok
+SET ai_if_calibration_rows = 20;
+
+statement ok
+CREATE TABLE never_trusted AS
+SELECT content FROM cases WHERE name = 'useless' UNION ALL SELECT '[small=0.9] [large=no]' FROM range(5);
+
+statement ok
+SELECT ai_if_reset_stats();
+
+statement ok
+SELECT count(ai_if(content, 'useless')) FROM never_trusted;
+
+query III
+SELECT rows, small_calls, large_calls FROM ai_if_stats();
+----
+25	20	25
+
+# Each query learns for itself, and so does each condition in it
+statement ok
+SELECT ai_if_reset_stats();
+
+statement ok
+SELECT count(ai_if(content, 'one')), count(ai_if(content, 'two')) FROM routed;
+
+statement ok
+SELECT count(ai_if(content, 'one')) FROM routed;
+
+query II
+SELECT condition, calibration_rows FROM ai_if_stats() ORDER BY condition;
+----
+one	40
+two	20

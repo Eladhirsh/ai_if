@@ -11,6 +11,20 @@ shared_ptr<SessionState> SessionState::Get(ClientContext &context) {
 	return context.registered_state->GetOrCreate<SessionState>("ai_if");
 }
 
+shared_ptr<Calibration> SessionState::GetCalibration(const string &condition) {
+	lock_guard<mutex> guard(lock);
+	auto &calibration = calibrations[condition];
+	if (!calibration) {
+		calibration = make_shared_ptr<Calibration>();
+	}
+	return calibration;
+}
+
+void SessionState::QueryBegin(ClientContext &) {
+	lock_guard<mutex> guard(lock);
+	calibrations.clear();
+}
+
 map<string, ConditionStats> SessionState::Stats() {
 	lock_guard<mutex> guard(lock);
 	return stats;
@@ -65,8 +79,8 @@ static void ScanStats(ClientContext &, TableFunctionInput &input, DataChunk &out
 		output.data[column++].Append(Value::BIGINT(NumericCast<int64_t>(counts.large_calls)));
 		output.data[column++].Append(Value::BIGINT(NumericCast<int64_t>(counts.unreadable)));
 		output.data[column++].Append(Value::BIGINT(NumericCast<int64_t>(counts.calibration_rows)));
-		output.data[column++].Append(counts.lo ? Value::DOUBLE(*counts.lo) : Value());
-		output.data[column++].Append(counts.hi ? Value::DOUBLE(*counts.hi) : Value());
+		output.data[column++].Append(counts.cutoffs.lo ? Value::DOUBLE(*counts.cutoffs.lo) : Value());
+		output.data[column++].Append(counts.cutoffs.hi ? Value::DOUBLE(*counts.cutoffs.hi) : Value());
 		output.data[column++].Append(Value::DOUBLE(counts.model_seconds));
 	}
 }

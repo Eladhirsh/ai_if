@@ -60,17 +60,41 @@ public:
 		return cache->Remember(context, key, AskModel(size, text, condition)).p_yes;
 	}
 
-	//! Yes, no, or nothing if the large model was asked and could not judge the text
+	//! Lets the small model decide where this query has learned to trust it, and the large one everywhere else. Returns
+	//! nothing if the large model was asked and could not judge the text.
 	optional<bool> AskCascade(const string &text, const string &condition) {
+		auto calibration = session->GetCalibration(condition);
+		auto cutoffs = calibration->Learned();
+		if (!cutoffs) {
+			return Calibrate(*calibration, text, condition);
+		}
+		if (cutoffs->TrustSmallModel()) {
+			auto p_small = AskProbability(ModelSize::SMALL, text, condition);
+			auto answer = p_small ? cutoffs->Decide(*p_small) : nullopt;
+			if (answer) {
+				return answer;
+			}
+		}
+		return IsYes(AskProbability(ModelSize::LARGE, text, condition));
+	}
+
+private:
+	//! Asks both models and learns from the pair of answers. The large model's answer counts.
+	optional<bool> Calibrate(Calibration &calibration, const string &text, const string &condition) {
 		auto p_small = AskProbability(ModelSize::SMALL, text, condition);
 		auto answer = IsYes(AskProbability(ModelSize::LARGE, text, condition));
 		if (p_small && answer) {
-			session->Count(condition, [](ConditionStats &counts) { counts.calibration_rows++; });
+			auto learned = calibration.Add({*p_small, *answer}, settings.calibration_rows, settings.target);
+			session->Count(condition, [&](ConditionStats &counts) {
+				counts.calibration_rows++;
+				if (learned) {
+					counts.cutoffs = *learned;
+				}
+			});
 		}
 		return answer;
 	}
 
-private:
 	Decision AskModel(ModelSize size, const string &text, const string &condition) {
 		// DuckDB only checks between chunks, and a chunk can hold 2,048 calls
 		context.BlockingInterruptCheck();
