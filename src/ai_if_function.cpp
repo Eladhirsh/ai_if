@@ -52,7 +52,7 @@ public:
 		if (!cache) {
 			return AskModel(size, text, condition).p_yes;
 		}
-		auto key = CacheKey(size, text, condition);
+		auto key = ModelKey(size, text, condition);
 		auto known = cache->Find(key);
 		if (known) {
 			return known->p_yes;
@@ -60,9 +60,28 @@ public:
 		return cache->Remember(context, key, AskModel(size, text, condition)).p_yes;
 	}
 
-	//! Lets the small model decide where this query has learned to trust it, and the large one everywhere else. Returns
-	//! nothing if the large model was asked and could not judge the text.
+	//! Yes, no, or nothing if the large model was asked and could not judge the text. The answer is remembered, because
+	//! every query learns its own cutoffs, and the same row could get another answer in the next one.
 	optional<bool> AskCascade(const string &text, const string &condition) {
+		if (!cache) {
+			return RunCascade(text, condition);
+		}
+		auto key = CascadeKey(text, condition);
+		auto known = cache->Find(key);
+		if (!known) {
+			Decision decision;
+			auto answer = RunCascade(text, condition);
+			if (answer) {
+				decision.p_yes = *answer ? 1 : 0;
+			}
+			known = cache->Remember(context, key, decision);
+		}
+		return IsYes(known->p_yes);
+	}
+
+private:
+	//! Lets the small model decide where this query has learned to trust it, and the large one everywhere else
+	optional<bool> RunCascade(const string &text, const string &condition) {
 		auto calibration = session->GetCalibration(condition);
 		auto cutoffs = calibration->Learned();
 		if (!cutoffs) {
@@ -78,7 +97,6 @@ public:
 		return IsYes(AskProbability(ModelSize::LARGE, text, condition));
 	}
 
-private:
 	//! Asks both models and learns from the pair of answers. The large model's answer counts.
 	optional<bool> Calibrate(Calibration &calibration, const string &text, const string &condition) {
 		auto p_small = AskProbability(ModelSize::SMALL, text, condition);
@@ -121,9 +139,21 @@ private:
 		return decision;
 	}
 
-	string CacheKey(ModelSize size, const string &text, const string &condition) const {
-		return DecisionCache::Key({settings.backend == AiIfBackend::MOCK ? "mock" : "ollama",
+	string BackendName() const {
+		return settings.backend == AiIfBackend::MOCK ? "mock" : "ollama";
+	}
+
+	//! What one model said
+	string ModelKey(ModelSize size, const string &text, const string &condition) const {
+		return DecisionCache::Key({BackendName(),
 		                           size == ModelSize::SMALL ? settings.small_model : settings.large_model,
+		                           to_string(PROMPT_VERSION), condition, text});
+	}
+
+	//! What the cascade made of it
+	string CascadeKey(const string &text, const string &condition) const {
+		return DecisionCache::Key({"cascade", BackendName(), settings.small_model, settings.large_model,
+		                           to_string(settings.target), to_string(settings.calibration_rows),
 		                           to_string(PROMPT_VERSION), condition, text});
 	}
 
