@@ -34,8 +34,19 @@ SELECT current_setting('ai_if_mode');
 ----
 small
 
-# Plain HTTP only, because the extension does not link OpenSSL
+# Plain HTTP to a host and an optional port. Anything else would fail later, or be ignored.
+foreach url https://example.com http://localhost:114340 http://localhost:0 http://localhost:abc http://user:secret@localhost http://localhost:11434/proxy http:// localhost:11434
+
 statement error
-SET ai_if_url = 'https://example.com';
+SET ai_if_url = '${url}';
 ----
-ai_if_url must start with http://
+ai_if_url must look like http://localhost:11434
+
+endloop
+
+foreach url http://localhost http://127.0.0.1:11434/ http://[::1]:11434
+
+statement ok
+SET ai_if_url = '${url}';
+
+endloop
