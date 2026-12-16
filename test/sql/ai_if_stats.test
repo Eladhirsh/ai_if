@@ -62,7 +62,7 @@ The review is positive	4	2	2	1
 
 # A failed call was still a call
 statement error
-SELECT ai_if('[error] a review', 'It fails');
+SELECT ai_if('[slow] [error] a review', 'It fails');
 ----
 the mock model failed
 
@@ -71,11 +71,18 @@ SELECT rows, large_calls FROM ai_if_stats() WHERE condition = 'It fails';
 ----
 1	1
 
-# Time is counted in seconds
+# Time is counted in seconds, for calls that work and calls that fail. A slow call takes at least 0.01.
 query I
-SELECT bool_and(model_seconds >= 0 AND model_seconds < 60) FROM ai_if_stats();
+SELECT ai_if('[slow] a great review', 'It is slow');
 ----
 true
+
+query II
+SELECT condition, model_seconds BETWEEN 0.01 AND 5 FROM ai_if_stats() WHERE condition IN ('It fails', 'It is slow')
+ORDER BY condition;
+----
+It fails	true
+It is slow	true
 
 # Planning does not reset anything
 query II
@@ -86,7 +93,7 @@ physical_plan	<REGEX>:.*ai_if_reset_stats.*
 query I
 SELECT count(*) FROM ai_if_stats();
 ----
-3
+4
 
 query I
 SELECT ai_if_reset_stats();

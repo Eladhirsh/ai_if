@@ -19,11 +19,11 @@ namespace duckdb {
 class MockBackend : public ModelBackend {
 public:
 	optional<double> AskProbability(ModelSize size, const string &text, const string &condition) override {
-		if (StringUtil::Contains(text, "[error]")) {
-			throw InvalidInputException("the mock model failed");
-		}
 		if (StringUtil::Contains(text, "[slow]")) {
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+		if (StringUtil::Contains(text, "[error]")) {
+			throw InvalidInputException("the mock model failed");
 		}
 		auto marker = FindMarker(text, size == ModelSize::SMALL ? "small" : "large");
 		if (!marker) {

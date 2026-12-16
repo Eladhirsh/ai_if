@@ -49,13 +49,22 @@ private:
 		session->Count(condition, [&](ConditionStats &counts) {
 			(size == ModelSize::SMALL ? counts.small_calls : counts.large_calls)++;
 		});
+		Decision decision;
 		auto start = std::chrono::steady_clock::now();
-		Decision decision {backend->AskProbability(size, text, condition)};
-		std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
-		session->Count(condition, [&](ConditionStats &counts) {
-			counts.unreadable += decision.p_yes ? 0 : 1;
-			counts.model_seconds += elapsed.count();
-		});
+		auto count_time = [&]() {
+			std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+			session->Count(condition, [&](ConditionStats &counts) { counts.model_seconds += elapsed.count(); });
+		};
+		try {
+			decision.p_yes = backend->AskProbability(size, text, condition);
+		} catch (...) {
+			count_time();
+			throw;
+		}
+		count_time();
+		if (!decision.p_yes) {
+			session->Count(condition, [](ConditionStats &counts) { counts.unreadable++; });
+		}
 		return decision;
 	}
 
