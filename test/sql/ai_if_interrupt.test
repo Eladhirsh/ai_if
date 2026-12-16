@@ -1,0 +1,44 @@
+# name: test/sql/ai_if_interrupt.test
+# description: a query that is stopped makes no further model calls, and keeps the answers it has
+# group: [sql]
+
+require ai_if
+
+statement ok
+SET ai_if_cache_path = '{TEST_DIR}/ai_if_interrupt.jsonl';
+
+statement ok
+SET ai_if_backend = 'mock';
+
+# 300 calls of 10 milliseconds each, all in one chunk
+statement ok
+CREATE TABLE reviews AS SELECT '[slow] ' || range AS content FROM range(300);
+
+# DuckDB's own time limit stops a query the same way Ctrl-C does
+statement ok
+SET max_execution_time = 200;
+
+statement error
+SELECT count(ai_if_prob(content, 'p')) FROM reviews;
+----
+INTERRUPT Error
+
+statement ok
+RESET max_execution_time;
+
+# At most 20 calls fit in the time, plus one that had started
+query II
+SELECT small_calls > 0, small_calls <= 21 FROM ai_if_stats();
+----
+true	true
+
+# The next try only asks about the rest
+query I
+SELECT count(ai_if_prob(content, 'p')) FROM reviews;
+----
+300
+
+query I
+SELECT small_calls FROM ai_if_stats();
+----
+300

@@ -44,6 +44,8 @@ public:
 
 private:
 	Decision AskModel(ModelSize size, const string &text, const string &condition) {
+		// DuckDB only checks between chunks, and a chunk can hold 2,048 calls
+		context.BlockingInterruptCheck();
 		session->Count(condition, [&](ConditionStats &counts) {
 			(size == ModelSize::SMALL ? counts.small_calls : counts.large_calls)++;
 		});
