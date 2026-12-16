@@ -1,0 +1,34 @@
+# name: test/sql/ai_if_prob.test
+# description: ai_if_prob returns the small model's probability of yes
+# group: [sql]
+
+require ai_if
+
+statement ok
+SET ai_if_backend = 'mock';
+
+query I
+SELECT ai_if_prob('[small=0.83] a review', 'The review is positive');
+----
+0.83
+
+# The mode makes no difference
+statement ok
+SET ai_if_mode = 'large';
+
+query I
+SELECT ai_if_prob('[small=0.83] [large=no] a review', 'The review is positive');
+----
+0.83
+
+query III
+SELECT ai_if_prob(NULL, 'The review is positive'),
+       ai_if_prob('[small=0.83] a review', NULL),
+       ai_if_prob('[small=unreadable] a review', 'The review is positive');
+----
+NULL	NULL	NULL
+
+statement error
+SELECT ai_if_prob('[error] a review', 'The review is positive');
+----
+Invalid Input Error: the mock model failed

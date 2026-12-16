@@ -7,13 +7,21 @@ namespace duckdb {
 //! Answers from markers in the text, so a test decides what each model says:
 //!   [small=0.83]                the small model's probability of yes
 //!   [large=yes] or [large=no]   the large model's answer
+//!   [small=unreadable]          an answer that is neither yes nor no (also for large)
+//!   [error]                     the call fails
 //! Text without a marker for the model gets a yes if it contains a positive word.
 class MockBackend : public ModelBackend {
 public:
 	optional<double> AskProbability(ModelSize size, const string &text, const string &condition) override {
+		if (StringUtil::Contains(text, "[error]")) {
+			throw InvalidInputException("the mock model failed");
+		}
 		auto marker = FindMarker(text, size == ModelSize::SMALL ? "small" : "large");
 		if (marker.empty()) {
 			return HasPositiveWord(text) ? 0.9 : 0.1;
+		}
+		if (marker == "unreadable") {
+			return nullopt;
 		}
 		if (marker == "yes") {
 			return 1.0;

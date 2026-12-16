@@ -51,3 +51,35 @@ query II
 SELECT ai_if('A great book.', 'The review is positive'), ai_if('A greater waste of time.', 'The review is positive');
 ----
 true	false
+
+# An answer that is neither yes nor no gives NULL
+statement ok
+SET ai_if_mode = 'small';
+
+query I
+SELECT ai_if('[small=unreadable] a review', 'The review is positive');
+----
+NULL
+
+statement ok
+SET ai_if_mode = 'large';
+
+query I
+SELECT ai_if('[large=unreadable] a review', 'The review is positive');
+----
+NULL
+
+# A model that fails stops the query with an ordinary error, not an internal one
+statement error
+SELECT ai_if('[error] a review', 'The review is positive');
+----
+Invalid Input Error: the mock model failed
+
+# The cascade is not written yet
+statement ok
+SET ai_if_mode = 'cascade';
+
+statement error
+SELECT ai_if('a review', 'The review is positive');
+----
+ai_if_mode 'cascade' is not written yet
