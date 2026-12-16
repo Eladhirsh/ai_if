@@ -18,7 +18,7 @@ include_directories(src/include duckdb/third_party/httplib
 
 set(EXTENSION_SOURCES
     src/ai_if_extension.cpp src/ai_if_function.cpp src/ai_if_settings.cpp
-    src/model_backend.cpp src/ollama_backend.cpp)
+    src/model_backend.cpp src/ollama_backend.cpp src/session_state.cpp)
 
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})

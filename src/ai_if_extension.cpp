@@ -4,12 +4,14 @@
 
 #include "ai_if_function.hpp"
 #include "ai_if_settings.hpp"
+#include "session_state.hpp"
 
 namespace duckdb {
 
 static void LoadInternal(ExtensionLoader &loader) {
 	AiIfSettings::Register(loader);
 	RegisterAiIfFunctions(loader);
+	RegisterStatsFunctions(loader);
 }
 
 void AiIfExtension::Load(ExtensionLoader &loader) {

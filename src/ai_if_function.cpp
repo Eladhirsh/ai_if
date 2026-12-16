@@ -9,8 +9,39 @@
 #include "duckdb/planner/expression/bound_function_expression.hpp"
 #include "duckdb/planner/expression/expression_barrier.hpp"
 #include "ollama_backend.hpp"
+#include "session_state.hpp"
+
+#include <chrono>
 
 namespace duckdb {
+
+//! Asks the models about one chunk of rows, and counts what that takes
+class CountingModels {
+public:
+	CountingModels(ClientContext &context, const AiIfSettings &settings)
+	    : session(SessionState::Get(context)), backend(ModelBackend::Create(settings)) {
+	}
+
+	//! The model's probability of yes, or nothing if its answer was neither yes nor no
+	optional<double> AskProbability(ModelSize size, const string &text, const string &condition) {
+		session->Count(condition, [&](ConditionStats &counts) {
+			counts.rows++;
+			(size == ModelSize::SMALL ? counts.small_calls : counts.large_calls)++;
+		});
+		auto start = std::chrono::steady_clock::now();
+		auto p_yes = backend->AskProbability(size, text, condition);
+		std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+		session->Count(condition, [&](ConditionStats &counts) {
+			counts.unreadable += p_yes ? 0 : 1;
+			counts.model_seconds += elapsed.count();
+		});
+		return p_yes;
+	}
+
+private:
+	shared_ptr<SessionState> session;
+	unique_ptr<ModelBackend> backend;
+};
 
 //! DuckDB answers NULL for a NULL argument by itself, so the models only see real text and conditions
 static void AiIfFunction(DataChunk &args, ExpressionState &state, Vector &result) {
@@ -20,11 +51,11 @@ static void AiIfFunction(DataChunk &args, ExpressionState &state, Vector &result
 		    "ai_if_mode 'cascade' is not written yet. Use SET ai_if_mode = 'small' or SET ai_if_mode = 'large'.");
 	}
 	auto size = settings.mode == AiIfMode::SMALL ? ModelSize::SMALL : ModelSize::LARGE;
-	auto backend = ModelBackend::Create(settings);
+	CountingModels models(state.GetContext(), settings);
 
 	BinaryExecutor::Execute<string_t, string_t, bool>(
 	    args.data[0], args.data[1], result, args.size(), [&](string_t text, string_t condition) -> optional<bool> {
-		    auto p_yes = backend->AskProbability(size, text.GetString(), condition.GetString());
+		    auto p_yes = models.AskProbability(size, text.GetString(), condition.GetString());
 		    if (!p_yes) {
 			    return nullopt;
 		    }
@@ -34,11 +65,11 @@ static void AiIfFunction(DataChunk &args, ExpressionState &state, Vector &result
 
 //! The small model's probability of yes, whatever the mode
 static void AiIfProbFunction(DataChunk &args, ExpressionState &state, Vector &result) {
-	auto backend = ModelBackend::Create(AiIfSettings::Read(state.GetContext()));
+	CountingModels models(state.GetContext(), AiIfSettings::Read(state.GetContext()));
 
 	BinaryExecutor::Execute<string_t, string_t, double>(
 	    args.data[0], args.data[1], result, args.size(), [&](string_t text, string_t condition) {
-		    return backend->AskProbability(ModelSize::SMALL, text.GetString(), condition.GetString());
+		    return models.AskProbability(ModelSize::SMALL, text.GetString(), condition.GetString());
 	    });
 }
 
