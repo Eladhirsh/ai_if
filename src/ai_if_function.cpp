@@ -27,16 +27,26 @@ public:
 		}
 	}
 
+	//! Answers one row and counts it. The function gets the answer, and can ask more than one model for it.
+	template <class FUNC>
+	auto AnswerRow(const string &condition, FUNC &&answer) -> decltype(answer()) {
+		session->Count(condition, [](ConditionStats &counts) { counts.rows++; });
+		auto calls_before = calls;
+		auto result = answer();
+		if (calls == calls_before) {
+			session->Count(condition, [](ConditionStats &counts) { counts.cache_hits++; });
+		}
+		return result;
+	}
+
 	//! The model's probability of yes, or nothing if its answer was neither yes nor no
 	optional<double> AskProbability(ModelSize size, const string &text, const string &condition) {
-		session->Count(condition, [](ConditionStats &counts) { counts.rows++; });
 		if (!cache) {
 			return AskModel(size, text, condition).p_yes;
 		}
 		auto key = CacheKey(size, text, condition);
 		auto known = cache->Find(key);
 		if (known) {
-			session->Count(condition, [](ConditionStats &counts) { counts.cache_hits++; });
 			return known->p_yes;
 		}
 		return cache->Remember(context, key, AskModel(size, text, condition)).p_yes;
@@ -46,6 +56,7 @@ private:
 	Decision AskModel(ModelSize size, const string &text, const string &condition) {
 		// DuckDB only checks between chunks, and a chunk can hold 2,048 calls
 		context.BlockingInterruptCheck();
+		calls++;
 		session->Count(condition, [&](ConditionStats &counts) {
 			(size == ModelSize::SMALL ? counts.small_calls : counts.large_calls)++;
 		});
@@ -80,7 +91,17 @@ private:
 	unique_ptr<ModelBackend> backend;
 	//! Empty if the cache is turned off
 	shared_ptr<DecisionCache> cache;
+	//! Calls made for this chunk
+	idx_t calls = 0;
 };
+
+//! The answer that a probability of yes stands for, or nothing if there is none
+static optional<bool> IsYes(optional<double> p_yes) {
+	if (!p_yes) {
+		return nullopt;
+	}
+	return *p_yes >= 0.5;
+}
 
 //! DuckDB answers NULL for a NULL argument by itself, so the models only see real text and conditions
 static void AiIfFunction(DataChunk &args, ExpressionState &state, Vector &result) {
@@ -94,11 +115,9 @@ static void AiIfFunction(DataChunk &args, ExpressionState &state, Vector &result
 
 	BinaryExecutor::Execute<string_t, string_t, bool>(
 	    args.data[0], args.data[1], result, args.size(), [&](string_t text, string_t condition) -> optional<bool> {
-		    auto p_yes = models.AskProbability(size, text.GetString(), condition.GetString());
-		    if (!p_yes) {
-			    return nullopt;
-		    }
-		    return *p_yes >= 0.5;
+		    return models.AnswerRow(condition.GetString(), [&]() {
+			    return IsYes(models.AskProbability(size, text.GetString(), condition.GetString()));
+		    });
 	    });
 }
 
@@ -108,7 +127,9 @@ static void AiIfProbFunction(DataChunk &args, ExpressionState &state, Vector &re
 
 	BinaryExecutor::Execute<string_t, string_t, double>(
 	    args.data[0], args.data[1], result, args.size(), [&](string_t text, string_t condition) {
-		    return models.AskProbability(ModelSize::SMALL, text.GetString(), condition.GetString());
+		    return models.AnswerRow(condition.GetString(), [&]() {
+			    return models.AskProbability(ModelSize::SMALL, text.GetString(), condition.GetString());
+		    });
 	    });
 }
 
