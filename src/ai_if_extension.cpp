@@ -4,6 +4,7 @@
 
 #include "ai_if_function.hpp"
 #include "ai_if_settings.hpp"
+#include "decision_cache.hpp"
 #include "session_state.hpp"
 
 namespace duckdb {
@@ -11,6 +12,7 @@ namespace duckdb {
 static void LoadInternal(ExtensionLoader &loader) {
 	AiIfSettings::Register(loader);
 	RegisterAiIfFunctions(loader);
+	RegisterCacheFunctions(loader);
 	RegisterStatsFunctions(loader);
 }
 

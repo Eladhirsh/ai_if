@@ -1,7 +1,10 @@
 #include "decision_cache.hpp"
 
+#include "ai_if_settings.hpp"
 #include "duckdb/common/file_system.hpp"
 #include "duckdb/common/string_util.hpp"
+#include "duckdb/execution/expression_executor_state.hpp"
+#include "duckdb/main/extension/extension_loader.hpp"
 #include "json_doc.hpp"
 #include "mbedtls_wrapper.hpp"
 
@@ -77,13 +80,13 @@ void DecisionCache::Load(ClientContext &context) {
 	}
 	// Also finds out now, before any model call, whether the file can be written. A last line that was cut off gets an
 	// end, so that the next decision starts on a line of its own.
-	Append(context, text.empty() || text.back() == '\n' ? "" : "\n");
+	Write(context, text.empty() || text.back() == '\n' ? "" : "\n", FileFlags::FILE_FLAGS_APPEND);
 }
 
-void DecisionCache::Append(ClientContext &context, const string &text) {
+void DecisionCache::Write(ClientContext &context, const string &text, FileOpenFlags how) {
 	try {
-		auto file = FileSystem::GetFileSystem(context).OpenFile(
-		    path, FileFlags::FILE_FLAGS_WRITE | FileFlags::FILE_FLAGS_FILE_CREATE | FileFlags::FILE_FLAGS_APPEND);
+		auto file = FileSystem::GetFileSystem(context).OpenFile(path, FileFlags::FILE_FLAGS_WRITE |
+		                                                                  FileFlags::FILE_FLAGS_FILE_CREATE | how);
 		auto data = text;
 		file->Write(&data[0], data.size());
 	} catch (std::exception &ex) {
@@ -91,6 +94,13 @@ void DecisionCache::Append(ClientContext &context, const string &text) {
 		                  "ai_if_cache = false",
 		                  ErrorData(ex).RawMessage());
 	}
+}
+
+void DecisionCache::Clear(ClientContext &context) {
+	lock_guard<mutex> guard(lock);
+	// This flag empties a file that exists
+	Write(context, "", FileFlags::FILE_FLAGS_FILE_CREATE_NEW);
+	decisions.clear();
 }
 
 string DecisionCache::Key(const vector<string> &parts) {
@@ -117,9 +127,23 @@ Decision DecisionCache::Remember(ClientContext &context, const string &key, cons
 	lock_guard<mutex> guard(lock);
 	auto entry = decisions.emplace(key, decision);
 	if (entry.second) {
-		Append(context, WriteLine(key, decision));
+		Write(context, WriteLine(key, decision), FileFlags::FILE_FLAGS_APPEND);
 	}
 	return entry.first->second;
+}
+
+static void ClearCacheFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	auto &context = state.GetContext();
+	DecisionCache::Get(context, AiIfSettings::Read(context).cache_path)->Clear(context);
+	result.Reference(Value::BOOLEAN(true), count_t(args.size()));
+}
+
+void RegisterCacheFunctions(ExtensionLoader &loader) {
+	ScalarFunction clear_cache("ai_if_clear_cache", {}, LogicalType::BOOLEAN, ClearCacheFunction);
+	clear_cache.SetFallible();
+	// Otherwise DuckDB would clear the cache while it plans, even for EXPLAIN
+	clear_cache.SetStability(FunctionStability::VOLATILE);
+	loader.RegisterFunction(std::move(clear_cache));
 }
 
 } // namespace duckdb

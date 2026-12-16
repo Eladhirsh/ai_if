@@ -1,12 +1,15 @@
 #pragma once
 
 #include "duckdb.hpp"
+#include "duckdb/common/file_open_flags.hpp"
 #include "duckdb/common/mutex.hpp"
 #include "duckdb/common/optional.hpp"
 #include "duckdb/common/unordered_map.hpp"
 #include "duckdb/storage/object_cache.hpp"
 
 namespace duckdb {
+
+class ExtensionLoader;
 
 //! What a model said about one text
 struct Decision {
@@ -32,6 +35,9 @@ public:
 	//! that equal rows get equal answers.
 	Decision Remember(ClientContext &context, const string &key, const Decision &decision);
 
+	//! Forgets everything, in memory and in the file
+	void Clear(ClientContext &context);
+
 	static string ObjectType() {
 		return "ai_if_decision_cache";
 	}
@@ -45,12 +51,15 @@ public:
 
 private:
 	void Load(ClientContext &context);
-	void Append(ClientContext &context, const string &text);
+	void Write(ClientContext &context, const string &text, FileOpenFlags how);
 
 	const string path;
 	mutex lock;
 	bool loaded = false;
 	unordered_map<string, Decision> decisions;
 };
+
+//! ai_if_clear_cache
+void RegisterCacheFunctions(ExtensionLoader &loader);
 
 } // namespace duckdb

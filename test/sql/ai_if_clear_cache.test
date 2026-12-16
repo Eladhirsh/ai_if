@@ -1,0 +1,81 @@
+# name: test/sql/ai_if_clear_cache.test
+# description: ai_if_clear_cache empties the decision cache in memory and on disk
+# group: [sql]
+
+require ai_if
+
+statement ok
+SET GLOBAL ai_if_cache_path = '{TEST_DIR}/ai_if_clear_cache.jsonl';
+
+statement ok
+SET GLOBAL ai_if_backend = 'mock';
+
+query I
+SELECT ai_if_prob('[small=0.7] a', 'p');
+----
+0.7
+
+# Planning does not clear anything
+statement ok
+EXPLAIN SELECT ai_if_clear_cache();
+
+# Another connection finds the answer in the same cache
+query I con2
+SELECT ai_if_prob('[small=0.7] a', 'p');
+----
+0.7
+
+query II con2
+SELECT cache_hits, small_calls FROM ai_if_stats();
+----
+1	0
+
+query I
+SELECT ai_if_clear_cache();
+----
+true
+
+query I
+SELECT size FROM read_text('{TEST_DIR}/ai_if_clear_cache.jsonl');
+----
+0
+
+# Both connections have to ask again
+query I con2
+SELECT ai_if_prob('[small=0.7] a', 'p');
+----
+0.7
+
+query II con2
+SELECT cache_hits, small_calls FROM ai_if_stats();
+----
+1	1
+
+# Turning the cache off does not keep it from being cleared
+statement ok
+SET ai_if_cache = false;
+
+statement ok
+SELECT ai_if_clear_cache();
+
+query I
+SELECT size FROM read_text('{TEST_DIR}/ai_if_clear_cache.jsonl');
+----
+0
+
+# A file that is something else is never emptied
+statement ok
+COPY (SELECT 'my notes') TO '{TEST_DIR}/ai_if_clear_notes.txt' (FORMAT csv, HEADER false);
+
+statement ok
+SET ai_if_cache_path = '{TEST_DIR}/ai_if_clear_notes.txt';
+
+statement error
+SELECT ai_if_clear_cache();
+----
+is not an ai_if cache file
+
+query I
+SELECT trim(content, chr(10)) FROM read_text('{TEST_DIR}/ai_if_clear_notes.txt');
+----
+my notes
