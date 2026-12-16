@@ -36,7 +36,7 @@ Existing DuckDB extensions already call LLMs from SQL: flock (`llm_filter`), ope
 - **Data:** Amazon review polarity from Hugging Face (`fancyzhx/amazon_polarity`, test split, columns `label` with 0 negative and 1 positive, `title`, `content`). Read once with DuckDB's `hf://` support and saved as a small local Parquet sample.
 - **Test condition:** `'The review is positive'`, scored against `label = 1`.
 - **HTTP and JSON:** use the copies DuckDB already bundles. cpp-httplib is in `duckdb/third_party/httplib` (add that include directory in `CMakeLists.txt`, as the open_prompt extension does), and yyjson is in `duckdb/third_party/yyjson` (namespace `duckdb_yyjson`). Plain HTTP to localhost needs no OpenSSL, so remove the template's OpenSSL dependency from `vcpkg.json` and `CMakeLists.txt`.
-- **Testing without a model:** a `mock` backend selected with a setting, so the sqllogictests and the template's GitHub Actions CI pass without Ollama. The mock reads markers written into the test text, so tests control exactly what each model "says": `[small=0.83]` sets the small model's probability of yes and `[large=yes]` or `[large=no]` sets the large model's answer. Text with no marker falls back to a keyword rule (yes if it contains a word from a short positive list). This makes the cascade's calibration and routing testable row by row.
+- **Testing without a model:** a `mock` backend selected with a setting, so the sqllogictests and the template's GitHub Actions CI pass without Ollama. The mock reads markers written into the test text, so tests control exactly what each model "says": `[small=0.83]` sets the small model's probability of yes and `[large=yes]` or `[large=no]` sets the large model's answer. `[small=unreadable]` and `[large=unreadable]` give an answer that is neither, and `[error]` makes the call fail. Text with no marker falls back to a keyword rule (yes if it contains a word from a short positive list). This makes the cascade's calibration and routing testable row by row.
 
 ## SQL surface
 
@@ -68,7 +68,7 @@ Settings, registered as extension options and changed with `SET`:
    - system: `Answer with exactly one word: yes or no.`
    - user: `Condition: {condition}\nText: {text}\nDoes the condition hold for the text?`
 2. **Request.** `POST /api/chat` with `stream: false`, `think: false`, `options: {temperature: 0, num_predict: 1}`, `logprobs: true`, `top_logprobs: 10`. Ollama returns log probabilities since v0.12.11 and allows `top_logprobs` from 0 to 20.
-3. **Probability of yes.** From the first generated token's `top_logprobs`, sum `exp(logprob)` over tokens that match `yes` after trimming spaces and ignoring case, and the same for `no`. Then `p_yes = yes / (yes + no)`. If neither appears, the answer is unreadable, and is counted in the stats. An unreadable small answer sends the row to the large model. An unreadable large answer returns NULL. (The generated text is no help: with one generated token it is the top token, which was already checked.)
+3. **Probability of yes.** From the first generated token's `top_logprobs`, sum `exp(logprob)` over tokens that match `yes` after trimming spaces and ignoring case, and the same for `no`. Then `p_yes = yes / (yes + no)`. If neither appears, the answer is unreadable, and is counted in the stats. In the cascade, an unreadable small answer sends the row to the large model. In `small` mode it returns NULL, so that mode never calls the large model. An unreadable large answer returns NULL. (The generated text is no help: with one generated token it is the top token, which was already checked.)
 4. **Decision.** `answer = p_yes >= 0.5`.
 
 How the function is declared to DuckDB:
@@ -116,8 +116,10 @@ Requests go out one at a time per DuckDB thread. Sending several at once was mea
 
 ```
 src/ai_if_extension.cpp   registers functions and settings
+src/ai_if_settings.cpp    the settings: defaults, checks, reading them
 src/ai_if_function.cpp    per-chunk flow: NULLs, cache, routing
-src/model_backend.cpp     Ollama client, mock, probability parsing
+src/model_backend.cpp     chooses the backend, and holds the mock
+src/ollama_backend.cpp    Ollama client and probability parsing
 src/cascade.cpp           threshold selection and routing, no I/O
 src/decision_cache.cpp    memory map and JSONL file
 src/session_state.cpp     counters and per-query calibration
@@ -131,7 +133,7 @@ Every feature goes red, green, refactor:
 2. **Green.** Write the least code that makes it pass.
 3. **Refactor.** Clean up with all tests still green, then commit.
 
-Pure logic that SQL cannot reach easily (probability parsing from Ollama's JSON, threshold selection) gets its own small C++ functions with focused tests, exposed through the mock backend or a debug SQL function such as `ai_if_debug_thresholds(...)`.
+Pure logic that SQL cannot reach easily (probability parsing from Ollama's JSON, threshold selection) gets its own small C++ functions with focused tests, exposed through the mock backend or a debug SQL function such as `ai_if_debug_thresholds(...)` or `ai_if_debug_p_yes(reply)`.
 
 gstack skills used along the way:
 - `/plan-eng-review` once, on `PLAN.md`, before Phase 1, to lock the architecture.
