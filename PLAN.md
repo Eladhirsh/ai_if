@@ -186,8 +186,10 @@ Work in this order, following the schedule above. Stop at the end of each phase,
 
 ### Phase 1: scaffold
 - Create the repo from `duckdb/extension-template` with submodules, then run `python3 scripts/bootstrap-template.py ai_if`.
-- Remove OpenSSL. Link `duckdb_yyjson` into the loadable extension, as DuckDB's json extension does. Build with `OVERRIDE_GIT_DESCRIBE=v2.0.1 GEN=ninja make`; without the version, DuckDB stamps a development version and the released Python package may refuse the extension.
-- Limit CI to macOS arm64 and Linux amd64.
+- Remove OpenSSL. Link `duckdb_yyjson` into the loadable extension, as DuckDB's json extension does. Build with `GEN=ninja make`. The `Makefile` sets `OVERRIDE_GIT_DESCRIBE=v2.0.1`; without it DuckDB stamps a development version and the released Python package may refuse the extension.
+- Link `ai_if` into the shell with `duckdb_extension_statically_link(ai_if)` in `extension_config.cmake`. DuckDB 2.0 links an extension from outside its own tree only if it is named there.
+- Limit CI to macOS arm64 and Linux amd64, and turn off the reduced mode that skips macOS on pull requests.
+- `scripts/check_loadable.py` loads the built extension file into the released Python package, because `make test` uses the copy linked into the test runner.
 - The first build compiles all of DuckDB and is slow; later builds are incremental.
 - **Evidence:** `./build/release/duckdb -c "SELECT 1"` works with the extension loaded, `SELECT version()` says `v2.0.1`, and Python `duckdb==2.0.1` loads the built extension.
 
