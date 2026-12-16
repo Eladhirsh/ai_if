@@ -12,9 +12,6 @@ using namespace duckdb_yyjson; // NOLINT
 
 namespace duckdb {
 
-//! Every line starts like this
-static constexpr const char *LINE_START = "{\"key\":\"";
-
 static string WriteLine(const string &key, const Decision &decision) {
 	MutableJsonDoc doc(yyjson_mut_doc_new(nullptr));
 	auto root = yyjson_mut_obj(doc.get());
@@ -47,6 +44,29 @@ static bool ReadLine(const string &line, string &key, Decision &decision) {
 	return yyjson_is_num(p_yes_json) && *decision.p_yes >= 0 && *decision.p_yes <= 1;
 }
 
+//! Whether the text can be a cache: it is empty, or its first line starts the way WriteLine starts one. That line may
+//! have been cut off, but not before its key.
+static bool LooksLikeCache(const string &text) {
+	static const string KEY_START = "{\"key\":\"";
+	static const string KEY_END = "\",\"p_yes\":";
+	static constexpr idx_t KEY_LENGTH = duckdb_mbedtls::MbedTlsWrapper::SHA256_HASH_LENGTH_TEXT;
+
+	if (text.empty()) {
+		return true;
+	}
+	auto line = text.substr(0, text.find('\n'));
+	if (!StringUtil::StartsWith(line, KEY_START)) {
+		return false;
+	}
+	auto rest = line.substr(KEY_START.size());
+	auto key = rest.substr(0, KEY_LENGTH);
+	if (key.find_first_not_of("0123456789abcdef") != string::npos) {
+		return false;
+	}
+	rest = rest.substr(key.size());
+	return StringUtil::StartsWith(rest, KEY_END) || StringUtil::StartsWith(KEY_END, rest);
+}
+
 DecisionCache::DecisionCache(string path_p) : path(std::move(path_p)) {
 }
 
@@ -67,20 +87,24 @@ static IOException CannotUseFile(const std::exception &ex) {
 	                   ErrorData(ex).RawMessage());
 }
 
-//! The whole file, or an empty string if there is none yet
+//! The whole cache file, or an empty string if there is none yet. Fails if the file is something else, so that nothing
+//! is ever added to it or removed from it.
 static string ReadFile(ClientContext &context, const string &path) {
+	string text;
 	try {
-		string text;
 		auto file = FileSystem::GetFileSystem(context).OpenFile(path, FileFlags::FILE_FLAGS_READ |
 		                                                                  FileFlags::FILE_FLAGS_NULL_IF_NOT_EXISTS);
 		if (file) {
 			text.resize(file->GetFileSize());
 			text.resize(NumericCast<idx_t>(file->Read(&text[0], text.size())));
 		}
-		return text;
 	} catch (std::exception &ex) {
 		throw CannotUseFile(ex);
 	}
+	if (!LooksLikeCache(text)) {
+		throw InvalidInputException("%s is not an ai_if cache file. Choose another with SET ai_if_cache_path", path);
+	}
+	return text;
 }
 
 void DecisionCache::Load(ClientContext &context) {
@@ -91,9 +115,6 @@ void DecisionCache::Load(ClientContext &context) {
 		if (ReadLine(line, key, decision)) {
 			decisions.emplace(key, decision);
 		}
-	}
-	if (!text.empty() && decisions.empty() && !StringUtil::StartsWith(text, LINE_START)) {
-		throw InvalidInputException("%s is not an ai_if cache file. Choose another with SET ai_if_cache_path", path);
 	}
 	// Also finds out now, before any model call, whether the file can be written. A last line that was cut off gets an
 	// end, so that the next decision starts on a line of its own.
@@ -113,6 +134,8 @@ void DecisionCache::Write(ClientContext &context, const string &text, FileOpenFl
 
 void DecisionCache::Clear(ClientContext &context) {
 	lock_guard<mutex> guard(lock);
+	// The file may have been replaced since it was loaded, so make sure again that it is ours
+	ReadFile(context, path);
 	// This flag empties a file that exists
 	Write(context, "", FileFlags::FILE_FLAGS_FILE_CREATE_NEW);
 	decisions.clear();

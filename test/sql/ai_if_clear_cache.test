@@ -79,3 +79,40 @@ query I
 SELECT trim(content, chr(10)) FROM read_text('{TEST_DIR}/ai_if_clear_notes.txt');
 ----
 my notes
+
+# Not even one that also has a key on every line
+statement ok
+COPY (SELECT encode('{"key":"user1","value":42}' || chr(10))) TO '{TEST_DIR}/ai_if_key_value.jsonl' (FORMAT BLOB);
+
+statement ok
+SET ai_if_cache_path = '{TEST_DIR}/ai_if_key_value.jsonl';
+
+statement error
+SELECT ai_if_clear_cache();
+----
+is not an ai_if cache file
+
+query I
+SELECT size FROM read_text('{TEST_DIR}/ai_if_key_value.jsonl');
+----
+27
+
+# Nor one that took the place of the cache after it was read
+statement ok
+SET ai_if_cache_path = '{TEST_DIR}/ai_if_replaced.jsonl';
+
+statement ok
+SELECT ai_if_clear_cache();
+
+statement ok
+COPY (SELECT encode('my notes')) TO '{TEST_DIR}/ai_if_replaced.jsonl' (FORMAT BLOB);
+
+statement error
+SELECT ai_if_clear_cache();
+----
+is not an ai_if cache file
+
+query I
+SELECT content FROM read_text('{TEST_DIR}/ai_if_replaced.jsonl');
+----
+my notes
