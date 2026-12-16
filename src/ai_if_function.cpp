@@ -1,11 +1,13 @@
 #include "ai_if_function.hpp"
 
+#include "duckdb/common/vector/string_vector.hpp"
 #include "duckdb/common/vector_operations/binary_executor.hpp"
+#include "duckdb/common/vector_operations/ternary_executor.hpp"
+#include "duckdb/common/vector_operations/unary_executor.hpp"
 #include "duckdb/execution/expression_executor_state.hpp"
 #include "duckdb/main/extension/extension_loader.hpp"
 #include "duckdb/planner/expression/bound_function_expression.hpp"
 #include "duckdb/planner/expression/expression_barrier.hpp"
-#include "duckdb/common/vector_operations/unary_executor.hpp"
 #include "ollama_backend.hpp"
 
 namespace duckdb {
@@ -46,6 +48,16 @@ static void DebugPYesFunction(DataChunk &args, ExpressionState &state, Vector &r
 	                                         [](string_t reply) { return ParseYesProbability(reply.GetString()); });
 }
 
+//! Shows tests the request that Ollama gets
+static void DebugRequestFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	TernaryExecutor::Execute<string_t, string_t, string_t, string_t>(
+	    args.data[0], args.data[1], args.data[2], result, args.size(),
+	    [&](string_t model, string_t text, string_t condition) {
+		    return StringVector::AddString(result,
+		                                   BuildRequest(model.GetString(), text.GetString(), condition.GetString()));
+	    });
+}
+
 //! Puts the call behind DuckDB's barrier, so the filters next to it run first and remove rows before they cost a call
 static unique_ptr<Expression> RunAfterOtherFilters(FunctionBindExpressionInput &input) {
 	return ExpressionBarrier::Wrap(
@@ -72,6 +84,13 @@ void RegisterAiIfFunctions(ExtensionLoader &loader) {
 	                           DebugPYesFunction);
 	debug_p_yes.SetFallible();
 	loader.RegisterFunction(std::move(debug_p_yes));
+
+	ScalarFunction debug_request(
+	    "ai_if_debug_request",
+	    {{"model", LogicalType::VARCHAR}, {"text", LogicalType::VARCHAR}, {"condition", LogicalType::VARCHAR}},
+	    LogicalType::VARCHAR, DebugRequestFunction);
+	debug_request.SetFallible();
+	loader.RegisterFunction(std::move(debug_request));
 }
 
 } // namespace duckdb

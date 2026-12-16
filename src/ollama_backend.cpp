@@ -29,8 +29,7 @@ static void AddMessage(yyjson_mut_doc *doc, yyjson_mut_val *messages, const char
 	yyjson_mut_obj_add_strncpy(doc, message, "content", content.c_str(), content.size());
 }
 
-//! Asks for one token and its ten most likely alternatives. Changing the wording needs a new PROMPT_VERSION.
-static string BuildRequest(const string &model, const string &text, const string &condition) {
+string BuildRequest(const string &model, const string &text, const string &condition) {
 	std::unique_ptr<yyjson_mut_doc, JsonDocDeleter> doc(yyjson_mut_doc_new(nullptr));
 	auto root = yyjson_mut_obj(doc.get());
 	yyjson_mut_doc_set_root(doc.get(), root);
