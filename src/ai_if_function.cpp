@@ -3,6 +3,8 @@
 #include "duckdb/common/vector_operations/binary_executor.hpp"
 #include "duckdb/execution/expression_executor_state.hpp"
 #include "duckdb/main/extension/extension_loader.hpp"
+#include "duckdb/planner/expression/bound_function_expression.hpp"
+#include "duckdb/planner/expression/expression_barrier.hpp"
 #include "model_backend.hpp"
 
 namespace duckdb {
@@ -37,16 +39,27 @@ static void AiIfProbFunction(DataChunk &args, ExpressionState &state, Vector &re
 	    });
 }
 
-void RegisterAiIfFunctions(ExtensionLoader &loader) {
-	ScalarFunction ai_if("ai_if", {{"text", LogicalType::VARCHAR}, {"condition", LogicalType::VARCHAR}},
-	                     LogicalType::BOOLEAN, AiIfFunction);
-	ScalarFunction ai_if_prob("ai_if_prob", {{"text", LogicalType::VARCHAR}, {"condition", LogicalType::VARCHAR}},
-	                          LogicalType::DOUBLE, AiIfProbFunction);
+//! Puts the call behind DuckDB's barrier, so the filters next to it run first and remove rows before they cost a call
+static unique_ptr<Expression> RunAfterOtherFilters(FunctionBindExpressionInput &input) {
+	return ExpressionBarrier::Wrap(
+	    make_uniq<BoundFunctionExpression>(input.bound_function, std::move(input.children), nullptr));
+}
+
+static void RegisterModelFunction(ExtensionLoader &loader, const char *name, LogicalType return_type,
+                                  scalar_function_t function) {
+	ScalarFunction model_function(name, {{"text", LogicalType::VARCHAR}, {"condition", LogicalType::VARCHAR}},
+	                              std::move(return_type), std::move(function));
 	// A model call can time out. Without this DuckDB reports that as an internal error.
-	ai_if.SetFallible();
-	ai_if_prob.SetFallible();
-	loader.RegisterFunction(ai_if);
-	loader.RegisterFunction(ai_if_prob);
+	model_function.SetFallible();
+	// The answer depends on the settings, so DuckDB may reuse it within a query but not across queries.
+	model_function.SetStability(FunctionStability::CONSISTENT_WITHIN_QUERY);
+	model_function.SetBindExpressionCallback(RunAfterOtherFilters);
+	loader.RegisterFunction(std::move(model_function));
+}
+
+void RegisterAiIfFunctions(ExtensionLoader &loader) {
+	RegisterModelFunction(loader, "ai_if", LogicalType::BOOLEAN, AiIfFunction);
+	RegisterModelFunction(loader, "ai_if_prob", LogicalType::DOUBLE, AiIfProbFunction);
 }
 
 } // namespace duckdb
