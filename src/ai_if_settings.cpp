@@ -30,9 +30,9 @@ static void CheckMode(ClientContext &, SetScope, Value &parameter) {
 	CheckChoice("ai_if_mode", {"small", "large", "cascade"}, parameter);
 }
 
-static void CheckNotNull(ClientContext &, SetScope, Value &parameter) {
+static void CheckCache(ClientContext &, SetScope, Value &parameter) {
 	if (parameter.IsNull()) {
-		throw InvalidInputException("This ai_if setting cannot be NULL");
+		throw InvalidInputException("ai_if_cache must be true or false");
 	}
 }
 
@@ -67,7 +67,7 @@ void AiIfSettings::Register(ExtensionLoader &loader) {
 	config.AddExtensionOption("ai_if_small_model", "The cheap model", LogicalType::VARCHAR, Value("qwen2.5:0.5b"));
 	config.AddExtensionOption("ai_if_large_model", "The reference model", LogicalType::VARCHAR, Value("qwen2.5:7b"));
 	config.AddExtensionOption("ai_if_cache", "Remember what the models said, and do not ask again",
-	                          LogicalType::BOOLEAN, Value::BOOLEAN(true), CheckNotNull);
+	                          LogicalType::BOOLEAN, Value::BOOLEAN(true), CheckCache);
 	config.AddExtensionOption("ai_if_cache_path", "The file that keeps what the models said", LogicalType::VARCHAR,
 	                          Value(".ai_if_cache.jsonl"), CheckCachePath);
 }

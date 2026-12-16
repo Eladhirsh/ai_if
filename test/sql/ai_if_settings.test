@@ -60,4 +60,4 @@ true
 statement error
 SET ai_if_cache = NULL;
 ----
-cannot be NULL
+ai_if_cache must be true or false
