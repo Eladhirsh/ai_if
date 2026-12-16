@@ -16,6 +16,14 @@
 
 namespace duckdb {
 
+//! The answer that a probability of yes stands for, or nothing if there is none
+static optional<bool> IsYes(optional<double> p_yes) {
+	if (!p_yes) {
+		return nullopt;
+	}
+	return *p_yes >= 0.5;
+}
+
 //! Answers questions about one chunk of rows, from the cache if it can, and counts what that takes
 class CachedModels {
 public:
@@ -50,6 +58,16 @@ public:
 			return known->p_yes;
 		}
 		return cache->Remember(context, key, AskModel(size, text, condition)).p_yes;
+	}
+
+	//! Yes, no, or nothing if the large model was asked and could not judge the text
+	optional<bool> AskCascade(const string &text, const string &condition) {
+		auto p_small = AskProbability(ModelSize::SMALL, text, condition);
+		auto answer = IsYes(AskProbability(ModelSize::LARGE, text, condition));
+		if (p_small && answer) {
+			session->Count(condition, [](ConditionStats &counts) { counts.calibration_rows++; });
+		}
+		return answer;
 	}
 
 private:
@@ -95,27 +113,18 @@ private:
 	idx_t calls = 0;
 };
 
-//! The answer that a probability of yes stands for, or nothing if there is none
-static optional<bool> IsYes(optional<double> p_yes) {
-	if (!p_yes) {
-		return nullopt;
-	}
-	return *p_yes >= 0.5;
-}
-
 //! DuckDB answers NULL for a NULL argument by itself, so the models only see real text and conditions
 static void AiIfFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto settings = AiIfSettings::Read(state.GetContext());
-	if (settings.mode == AiIfMode::CASCADE) {
-		throw NotImplementedException(
-		    "ai_if_mode 'cascade' is not written yet. Use SET ai_if_mode = 'small' or SET ai_if_mode = 'large'.");
-	}
 	auto size = settings.mode == AiIfMode::SMALL ? ModelSize::SMALL : ModelSize::LARGE;
 	CachedModels models(state.GetContext(), settings);
 
 	BinaryExecutor::Execute<string_t, string_t, bool>(
 	    args.data[0], args.data[1], result, args.size(), [&](string_t text, string_t condition) -> optional<bool> {
 		    return models.AnswerRow(condition.GetString(), [&]() {
+			    if (settings.mode == AiIfMode::CASCADE) {
+				    return models.AskCascade(text.GetString(), condition.GetString());
+			    }
 			    return IsYes(models.AskProbability(size, text.GetString(), condition.GetString()));
 		    });
 	    });

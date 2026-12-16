@@ -78,18 +78,6 @@ SELECT ai_if('[error] a review', 'The review is positive');
 ----
 Invalid Input Error: the mock model failed
 
-# The cascade is not written yet
-statement ok
-SET ai_if_mode = 'cascade';
-
-statement error
-SELECT ai_if('a review', 'The review is positive');
-----
-ai_if_mode 'cascade' is not written yet
-
-statement ok
-SET ai_if_mode = 'large';
-
 # A mistyped marker is an error, so it cannot make a test pass by accident
 foreach marker small=abc small= small=1.5 large=maybe
 

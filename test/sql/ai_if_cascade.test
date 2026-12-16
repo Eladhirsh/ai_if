@@ -1,0 +1,31 @@
+# name: test/sql/ai_if_cascade.test
+# description: the cascade learns from both models when to trust the small one
+# group: [sql]
+
+require ai_if
+
+statement ok
+SET ai_if_cache = false;
+
+statement ok
+SET ai_if_backend = 'mock';
+
+# The large model decides the first rows, whatever the small one says. Text that the small model cannot judge goes to
+# the large one, and if that cannot judge it either there is no answer.
+query II
+SELECT id, ai_if(content, 'few rows')
+FROM (VALUES (1, '[small=0.9] [large=no]'), (2, '[small=0.1] [large=yes]'), (3, '[small=unreadable] [large=yes]'),
+             (4, '[small=0.9] [large=unreadable]'), (5, NULL)) reviews(id, content)
+ORDER BY id;
+----
+1	false
+2	true
+3	true
+4	NULL
+5	NULL
+
+# Only rows that both models could judge teach something. There were too few to learn cutoffs.
+query IIIIIII
+SELECT rows, small_calls, large_calls, unreadable, calibration_rows, lo, hi FROM ai_if_stats();
+----
+4	4	4	2	2	NULL	NULL

@@ -39,6 +39,9 @@ static unique_ptr<FunctionData> BindStats(ClientContext &, TableFunctionBindInpu
 	add_column("small_calls", LogicalType::BIGINT);
 	add_column("large_calls", LogicalType::BIGINT);
 	add_column("unreadable", LogicalType::BIGINT);
+	add_column("calibration_rows", LogicalType::BIGINT);
+	add_column("lo", LogicalType::DOUBLE);
+	add_column("hi", LogicalType::DOUBLE);
 	add_column("model_seconds", LogicalType::DOUBLE);
 	return nullptr;
 }
@@ -61,6 +64,9 @@ static void ScanStats(ClientContext &, TableFunctionInput &input, DataChunk &out
 		output.data[column++].Append(Value::BIGINT(NumericCast<int64_t>(counts.small_calls)));
 		output.data[column++].Append(Value::BIGINT(NumericCast<int64_t>(counts.large_calls)));
 		output.data[column++].Append(Value::BIGINT(NumericCast<int64_t>(counts.unreadable)));
+		output.data[column++].Append(Value::BIGINT(NumericCast<int64_t>(counts.calibration_rows)));
+		output.data[column++].Append(counts.lo ? Value::DOUBLE(*counts.lo) : Value());
+		output.data[column++].Append(counts.hi ? Value::DOUBLE(*counts.hi) : Value());
 		output.data[column++].Append(Value::DOUBLE(counts.model_seconds));
 	}
 }

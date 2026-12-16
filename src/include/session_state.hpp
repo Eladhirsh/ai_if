@@ -3,6 +3,7 @@
 #include "duckdb.hpp"
 #include "duckdb/common/map.hpp"
 #include "duckdb/common/mutex.hpp"
+#include "duckdb/common/optional.hpp"
 #include "duckdb/main/client_context_state.hpp"
 
 namespace duckdb {
@@ -19,6 +20,11 @@ struct ConditionStats {
 	idx_t large_calls = 0;
 	//! Model answers that were neither yes nor no
 	idx_t unreadable = 0;
+	//! Rows that both models answered, so that the cascade could learn from them
+	idx_t calibration_rows = 0;
+	//! The cutoffs that the last query learned: no at or below lo, yes at or above hi
+	optional<double> lo;
+	optional<double> hi;
 	//! Time spent waiting for models, added up over all threads
 	double model_seconds = 0;
 };
