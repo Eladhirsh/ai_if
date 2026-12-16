@@ -2,7 +2,7 @@
 
 #include "duckdb/common/string_util.hpp"
 #include "httplib.hpp"
-#include "yyjson.hpp"
+#include "json_doc.hpp"
 
 #include <cmath>
 
@@ -14,15 +14,6 @@ namespace duckdb {
 static constexpr time_t CONNECT_TIMEOUT = 5;
 static constexpr time_t REPLY_TIMEOUT = 120;
 
-struct JsonDocDeleter {
-	void operator()(yyjson_doc *doc) const {
-		yyjson_doc_free(doc);
-	}
-	void operator()(yyjson_mut_doc *doc) const {
-		yyjson_mut_doc_free(doc);
-	}
-};
-
 static void AddMessage(yyjson_mut_doc *doc, yyjson_mut_val *messages, const char *role, const string &content) {
 	auto message = yyjson_mut_arr_add_obj(doc, messages);
 	yyjson_mut_obj_add_str(doc, message, "role", role);
@@ -30,7 +21,7 @@ static void AddMessage(yyjson_mut_doc *doc, yyjson_mut_val *messages, const char
 }
 
 string BuildRequest(const string &model, const string &text, const string &condition) {
-	std::unique_ptr<yyjson_mut_doc, JsonDocDeleter> doc(yyjson_mut_doc_new(nullptr));
+	MutableJsonDoc doc(yyjson_mut_doc_new(nullptr));
 	auto root = yyjson_mut_obj(doc.get());
 	yyjson_mut_doc_set_root(doc.get(), root);
 	yyjson_mut_obj_add_strncpy(doc.get(), root, "model", model.c_str(), model.size());
@@ -57,7 +48,7 @@ string BuildRequest(const string &model, const string &text, const string &condi
 }
 
 optional<double> ParseYesProbability(const string &reply) {
-	std::unique_ptr<yyjson_doc, JsonDocDeleter> doc(yyjson_read(reply.c_str(), reply.size(), YYJSON_READ_NOFLAG));
+	JsonDoc doc(yyjson_read(reply.c_str(), reply.size(), YYJSON_READ_NOFLAG));
 	if (!doc) {
 		throw IOException("the reply is not JSON");
 	}
@@ -94,7 +85,7 @@ optional<double> ParseYesProbability(const string &reply) {
 
 //! The message in Ollama's {"error": "..."} body, or the whole body if it has another shape
 static string ErrorMessage(const string &body) {
-	std::unique_ptr<yyjson_doc, JsonDocDeleter> doc(yyjson_read(body.c_str(), body.size(), YYJSON_READ_NOFLAG));
+	JsonDoc doc(yyjson_read(body.c_str(), body.size(), YYJSON_READ_NOFLAG));
 	auto error = doc ? yyjson_obj_get(yyjson_doc_get_root(doc.get()), "error") : nullptr;
 	return yyjson_is_str(error) ? yyjson_get_str(error) : body;
 }
