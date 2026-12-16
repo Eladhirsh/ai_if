@@ -9,7 +9,7 @@ class ExtensionLoader;
 enum class AiIfBackend { OLLAMA, MOCK };
 enum class AiIfMode { SMALL, LARGE, CASCADE };
 
-//! The ai_if_* settings, as they stand for one query
+//! The ai_if_* settings, read again for every chunk of rows
 struct AiIfSettings {
 	AiIfBackend backend;
 	string url;

@@ -82,7 +82,9 @@ public:
 private:
 	//! Lets the small model decide where this query has learned to trust it, and the large one everywhere else
 	optional<bool> RunCascade(const string &text, const string &condition) {
-		auto calibration = session->GetCalibration(condition);
+		// Another connection can change a global setting while this query runs. What was learned under the old settings
+		// must not decide under the new ones, so the key covers the settings too.
+		auto calibration = session->GetCalibration(CascadeKey("", condition));
 		auto cutoffs = calibration->Learned();
 		if (!cutoffs) {
 			return Calibrate(*calibration, text, condition);

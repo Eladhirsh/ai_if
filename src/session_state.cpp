@@ -11,9 +11,9 @@ shared_ptr<SessionState> SessionState::Get(ClientContext &context) {
 	return context.registered_state->GetOrCreate<SessionState>("ai_if");
 }
 
-shared_ptr<Calibration> SessionState::GetCalibration(const string &condition) {
+shared_ptr<Calibration> SessionState::GetCalibration(const string &key) {
 	lock_guard<mutex> guard(lock);
-	auto &calibration = calibrations[condition];
+	auto &calibration = calibrations[key];
 	if (!calibration) {
 		calibration = make_shared_ptr<Calibration>();
 	}

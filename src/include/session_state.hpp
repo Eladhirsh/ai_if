@@ -44,8 +44,8 @@ public:
 		change(stats[condition]);
 	}
 
-	//! What the running query has learned about this condition
-	shared_ptr<Calibration> GetCalibration(const string &condition);
+	//! What the running query has learned about one condition under one set of settings, which the key stands for
+	shared_ptr<Calibration> GetCalibration(const string &key);
 	//! Every query learns for itself
 	void QueryBegin(ClientContext &context) override;
 
