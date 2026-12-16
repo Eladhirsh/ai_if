@@ -73,7 +73,7 @@ Settings, registered as extension options and changed with `SET`:
 
 How the function is declared to DuckDB:
 - **It can fail.** `ai_if` and `ai_if_prob` call `SetFallible()`, so a timeout is a normal error and not an internal one.
-- **Stable within one query only** (`CONSISTENT_WITHIN_QUERY`), because `SET ai_if_mode` changes the answer. DuckDB can then share repeated calls inside a query.
+- **Volatile** (`VOLATILE`). With any other setting DuckDB answers constant calls while it plans the query, so `EXPLAIN` calls the model and a failing call is tried up to five times. The cost is that DuckDB does not share the same call written twice in a query. The decision cache does that instead.
 - **Runs last.** `ai_if` wraps itself in DuckDB's `ExpressionBarrier`, so neighboring filters run first whatever order the user wrote. If this does not work from an extension, document the limit in the README: write cheap conditions first.
 
 ## The adaptive cascade
