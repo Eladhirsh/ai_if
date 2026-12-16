@@ -70,4 +70,4 @@ NULL
 query I
 SELECT ai_if_debug_request('qwen2.5:0.5b', 'It says "wow"', 'The review is positive');
 ----
-{"model":"qwen2.5:0.5b","messages":[{"role":"system","content":"Answer with exactly one word: yes or no."},{"role":"user","content":"Condition: The review is positive\nText: It says \"wow\"\nDoes the condition hold for the text?"}],"stream":false,"think":false,"options":{"temperature":0,"num_predict":1},"logprobs":true,"top_logprobs":10}
+{"model":"qwen2.5:0.5b","messages":[{"role":"system","content":"Answer with exactly one word: yes or no."},{"role":"user","content":"Condition: The review is positive\nText: It says \"wow\"\nDoes the condition hold for the text?"}],"stream":false,"think":false,"truncate":false,"options":{"temperature":0,"num_predict":1},"logprobs":true,"top_logprobs":10}

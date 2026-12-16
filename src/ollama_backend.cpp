@@ -40,6 +40,8 @@ string BuildRequest(const string &model, const string &text, const string &condi
 	           "Condition: " + condition + "\nText: " + text + "\nDoes the condition hold for the text?");
 	yyjson_mut_obj_add_bool(doc.get(), root, "stream", false);
 	yyjson_mut_obj_add_bool(doc.get(), root, "think", false);
+	// Otherwise Ollama shortens a text that is too long and answers from what is left, without saying so
+	yyjson_mut_obj_add_bool(doc.get(), root, "truncate", false);
 	auto options = yyjson_mut_obj_add_obj(doc.get(), root, "options");
 	yyjson_mut_obj_add_int(doc.get(), options, "temperature", 0);
 	yyjson_mut_obj_add_int(doc.get(), options, "num_predict", 1);
