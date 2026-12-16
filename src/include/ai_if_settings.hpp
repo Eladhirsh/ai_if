@@ -17,6 +17,7 @@ struct AiIfSettings {
 	string small_model;
 	string large_model;
 	bool use_cache;
+	string cache_path;
 
 	static void Register(ExtensionLoader &loader);
 	static AiIfSettings Read(ClientContext &context);

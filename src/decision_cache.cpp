@@ -1,11 +1,96 @@
 #include "decision_cache.hpp"
 
+#include "duckdb/common/file_system.hpp"
+#include "duckdb/common/string_util.hpp"
+#include "json_doc.hpp"
 #include "mbedtls_wrapper.hpp"
+
+using namespace duckdb_yyjson; // NOLINT
 
 namespace duckdb {
 
-shared_ptr<DecisionCache> DecisionCache::Get(ClientContext &context) {
-	return ObjectCache::GetObjectCache(context).GetOrCreate<DecisionCache>(ObjectType());
+//! Every line starts like this
+static constexpr const char *LINE_START = "{\"key\":\"";
+
+static string WriteLine(const string &key, const Decision &decision) {
+	MutableJsonDoc doc(yyjson_mut_doc_new(nullptr));
+	auto root = yyjson_mut_obj(doc.get());
+	yyjson_mut_doc_set_root(doc.get(), root);
+	yyjson_mut_obj_add_str(doc.get(), root, "key", key.c_str());
+	if (decision.p_yes) {
+		yyjson_mut_obj_add_real(doc.get(), root, "p_yes", *decision.p_yes);
+	} else {
+		yyjson_mut_obj_add_null(doc.get(), root, "p_yes");
+	}
+	std::unique_ptr<char, decltype(&free)> json(yyjson_mut_write(doc.get(), YYJSON_WRITE_NOFLAG, nullptr), free);
+	return string(json.get()) + "\n";
+}
+
+//! Reads one line into key and decision. Returns false if the line is damaged.
+static bool ReadLine(const string &line, string &key, Decision &decision) {
+	JsonDoc doc(yyjson_read(line.c_str(), line.size(), YYJSON_READ_NOFLAG));
+	auto root = doc ? yyjson_doc_get_root(doc.get()) : nullptr;
+	auto key_json = yyjson_obj_get(root, "key");
+	auto p_yes_json = yyjson_obj_get(root, "p_yes");
+	if (!yyjson_is_str(key_json)) {
+		return false;
+	}
+	key = yyjson_get_str(key_json);
+	if (yyjson_is_null(p_yes_json)) {
+		decision.p_yes = nullopt;
+		return true;
+	}
+	decision.p_yes = yyjson_get_num(p_yes_json);
+	return yyjson_is_num(p_yes_json) && *decision.p_yes >= 0 && *decision.p_yes <= 1;
+}
+
+DecisionCache::DecisionCache(string path_p) : path(std::move(path_p)) {
+}
+
+shared_ptr<DecisionCache> DecisionCache::Get(ClientContext &context, const string &path) {
+	auto cache = ObjectCache::GetObjectCache(context).GetOrCreateWithTypePrefix<DecisionCache>(path, path);
+	lock_guard<mutex> guard(cache->lock);
+	if (!cache->loaded) {
+		cache->Load(context);
+		cache->loaded = true;
+	}
+	return cache;
+}
+
+void DecisionCache::Load(ClientContext &context) {
+	string text;
+	auto file = FileSystem::GetFileSystem(context).OpenFile(path, FileFlags::FILE_FLAGS_READ |
+	                                                                  FileFlags::FILE_FLAGS_NULL_IF_NOT_EXISTS);
+	if (file) {
+		text.resize(file->GetFileSize());
+		text.resize(NumericCast<idx_t>(file->Read(&text[0], text.size())));
+	}
+	for (auto &line : StringUtil::Split(text, '\n')) {
+		string key;
+		Decision decision;
+		if (ReadLine(line, key, decision)) {
+			decisions.emplace(key, decision);
+		}
+	}
+	if (!text.empty() && decisions.empty() && !StringUtil::StartsWith(text, LINE_START)) {
+		throw InvalidInputException("%s is not an ai_if cache file. Choose another with SET ai_if_cache_path", path);
+	}
+	// Also finds out now, before any model call, whether the file can be written. A last line that was cut off gets an
+	// end, so that the next decision starts on a line of its own.
+	Append(context, text.empty() || text.back() == '\n' ? "" : "\n");
+}
+
+void DecisionCache::Append(ClientContext &context, const string &text) {
+	try {
+		auto file = FileSystem::GetFileSystem(context).OpenFile(
+		    path, FileFlags::FILE_FLAGS_WRITE | FileFlags::FILE_FLAGS_FILE_CREATE | FileFlags::FILE_FLAGS_APPEND);
+		auto data = text;
+		file->Write(&data[0], data.size());
+	} catch (std::exception &ex) {
+		throw IOException("ai_if cannot write its cache: %s. Choose another file with SET ai_if_cache_path, or SET "
+		                  "ai_if_cache = false",
+		                  ErrorData(ex).RawMessage());
+	}
 }
 
 string DecisionCache::Key(const vector<string> &parts) {
@@ -28,9 +113,13 @@ optional<Decision> DecisionCache::Find(const string &key) {
 	return entry->second;
 }
 
-Decision DecisionCache::Remember(const string &key, const Decision &decision) {
+Decision DecisionCache::Remember(ClientContext &context, const string &key, const Decision &decision) {
 	lock_guard<mutex> guard(lock);
-	return decisions.emplace(key, decision).first->second;
+	auto entry = decisions.emplace(key, decision);
+	if (entry.second) {
+		Append(context, WriteLine(key, decision));
+	}
+	return entry.first->second;
 }
 
 } // namespace duckdb

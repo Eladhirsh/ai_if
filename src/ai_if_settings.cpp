@@ -36,6 +36,12 @@ static void CheckNotNull(ClientContext &, SetScope, Value &parameter) {
 	}
 }
 
+static void CheckCachePath(ClientContext &, SetScope, Value &parameter) {
+	if (parameter.IsNull() || parameter.ToString().empty()) {
+		throw InvalidInputException("ai_if_cache_path needs a file name. To work without one, SET ai_if_cache = false");
+	}
+}
+
 static void CheckUrl(ClientContext &, SetScope, Value &parameter) {
 	// http://, a name or a bracketed IPv6 address, an optional port, and at most one slash
 	static const std::regex URL(R"(http://([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(:([0-9]{1,5}))?/?)");
@@ -62,6 +68,8 @@ void AiIfSettings::Register(ExtensionLoader &loader) {
 	config.AddExtensionOption("ai_if_large_model", "The reference model", LogicalType::VARCHAR, Value("qwen2.5:7b"));
 	config.AddExtensionOption("ai_if_cache", "Remember what the models said, and do not ask again",
 	                          LogicalType::BOOLEAN, Value::BOOLEAN(true), CheckNotNull);
+	config.AddExtensionOption("ai_if_cache_path", "The file that keeps what the models said", LogicalType::VARCHAR,
+	                          Value(".ai_if_cache.jsonl"), CheckCachePath);
 }
 
 static Value ReadValue(ClientContext &context, const string &name) {
@@ -85,6 +93,7 @@ AiIfSettings AiIfSettings::Read(ClientContext &context) {
 	settings.small_model = ReadString(context, "ai_if_small_model");
 	settings.large_model = ReadString(context, "ai_if_large_model");
 	settings.use_cache = BooleanValue::Get(ReadValue(context, "ai_if_cache"));
+	settings.cache_path = ReadString(context, "ai_if_cache_path");
 	return settings;
 }
 

@@ -5,6 +5,9 @@
 require ai_if
 
 statement ok
+SET ai_if_cache = false;
+
+statement ok
 SET ai_if_backend = 'mock';
 
 query I

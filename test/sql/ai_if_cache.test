@@ -5,6 +5,9 @@
 require ai_if
 
 statement ok
+SET ai_if_cache_path = '{TEST_DIR}/ai_if_cache.jsonl';
+
+statement ok
 SET ai_if_backend = 'mock';
 
 statement ok

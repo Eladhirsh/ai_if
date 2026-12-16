@@ -4,6 +4,9 @@
 
 require ai_if
 
+statement ok
+SET ai_if_cache = false;
+
 # A real reply from qwen2.5:0.5b, shortened. Spellings of yes and no are added up.
 query I
 SELECT round(ai_if_debug_p_yes('{"message":{"role":"assistant","content":"yes"},"logprobs":[{"token":"yes","logprob":-0.460085928440094,"top_logprobs":[{"token":"yes","logprob":-0.460085928440094},{"token":"Yes","logprob":-1.0175809860229492},{"token":"no","logprob":-5.118165016174316},{"token":"No","logprob":-7.242959022521973},{"token":"positive","logprob":-8.148982048034668},{"token":" Yes","logprob":-9.294398307800293},{"token":" yes","logprob":-10.335101127624512},{"token":"YES","logprob":-10.580962181091309}]}]}'), 4);

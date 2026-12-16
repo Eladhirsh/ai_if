@@ -14,10 +14,15 @@ struct Decision {
 	optional<double> p_yes;
 };
 
-//! Remembers what the models said, so that no question is asked twice. All connections to a database share it.
+//! Remembers what the models said, so that no question is asked twice. Decisions are looked up in memory, and kept in a
+//! file with one JSON object per line: {"key":"<hash>","p_yes":0.83}. All connections to a database share one cache per
+//! file.
 class DecisionCache : public ObjectCacheEntry {
 public:
-	static shared_ptr<DecisionCache> Get(ClientContext &context);
+	explicit DecisionCache(string path);
+
+	//! The cache kept in this file. Reads the file the first time, and fails if it cannot be used.
+	static shared_ptr<DecisionCache> Get(ClientContext &context, const string &path);
 
 	//! A hash of everything that a decision depends on
 	static string Key(const vector<string> &parts);
@@ -25,7 +30,7 @@ public:
 	optional<Decision> Find(const string &key);
 	//! Keeps the decision and returns it. If another thread was first, its decision stays and is returned instead, so
 	//! that equal rows get equal answers.
-	Decision Remember(const string &key, const Decision &decision);
+	Decision Remember(ClientContext &context, const string &key, const Decision &decision);
 
 	static string ObjectType() {
 		return "ai_if_decision_cache";
@@ -39,7 +44,12 @@ public:
 	}
 
 private:
+	void Load(ClientContext &context);
+	void Append(ClientContext &context, const string &text);
+
+	const string path;
 	mutex lock;
+	bool loaded = false;
 	unordered_map<string, Decision> decisions;
 };
 

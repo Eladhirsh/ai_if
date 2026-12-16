@@ -19,10 +19,11 @@ namespace duckdb {
 //! Answers questions about one chunk of rows, from the cache if it can, and counts what that takes
 class CachedModels {
 public:
-	CachedModels(ClientContext &context, const AiIfSettings &settings_p)
-	    : settings(settings_p), session(SessionState::Get(context)), backend(ModelBackend::Create(settings)) {
+	CachedModels(ClientContext &context_p, const AiIfSettings &settings_p)
+	    : context(context_p), settings(settings_p), session(SessionState::Get(context)),
+	      backend(ModelBackend::Create(settings)) {
 		if (settings.use_cache) {
-			cache = DecisionCache::Get(context);
+			cache = DecisionCache::Get(context, settings.cache_path);
 		}
 	}
 
@@ -38,7 +39,7 @@ public:
 			session->Count(condition, [](ConditionStats &counts) { counts.cache_hits++; });
 			return known->p_yes;
 		}
-		return cache->Remember(key, AskModel(size, text, condition)).p_yes;
+		return cache->Remember(context, key, AskModel(size, text, condition)).p_yes;
 	}
 
 private:
@@ -62,6 +63,7 @@ private:
 		                           to_string(PROMPT_VERSION), condition, text});
 	}
 
+	ClientContext &context;
 	AiIfSettings settings;
 	shared_ptr<SessionState> session;
 	unique_ptr<ModelBackend> backend;
