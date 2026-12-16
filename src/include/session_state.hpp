@@ -23,6 +23,8 @@ struct ConditionStats {
 	idx_t unreadable = 0;
 	//! Rows that both models answered, so that the cascade could learn from them
 	idx_t calibration_rows = 0;
+	//! Rows that the cascade left to the small model alone
+	idx_t small_decided = 0;
 	//! What the last query that had enough rows learned
 	Cutoffs cutoffs;
 	//! Time spent waiting for models, added up over all threads

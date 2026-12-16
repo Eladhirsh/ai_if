@@ -91,6 +91,7 @@ private:
 			auto p_small = AskProbability(ModelSize::SMALL, text, condition);
 			auto answer = p_small ? cutoffs->Decide(*p_small) : nullopt;
 			if (answer) {
+				session->Count(condition, [](ConditionStats &counts) { counts.small_decided++; });
 				return answer;
 			}
 		}

@@ -127,10 +127,11 @@ SELECT id, answer FROM routed_answers WHERE id > 20 ORDER BY id;
 26	true
 27	NULL
 
-query IIIII
-SELECT rows, calibration_rows, small_calls, large_calls, unreadable FROM ai_if_stats();
+# The small model decided 21, 22 and 23 alone
+query IIIIII
+SELECT rows, calibration_rows, small_decided, small_calls, large_calls, unreadable FROM ai_if_stats();
 ----
-27	20	27	24	2
+27	20	3	27	24	2
 
 # Where the cutoffs overlap, the large model decides
 statement ok
