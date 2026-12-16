@@ -46,8 +46,18 @@ static void DebugPYesFunction(DataChunk &args, ExpressionState &state, Vector &r
 	                                         [](string_t reply) { return ParseYesProbability(reply.GetString()); });
 }
 
-//! Puts the call behind DuckDB's barrier, so the filters next to it run first and remove rows before they cost a call
-static unique_ptr<Expression> RunAfterOtherFilters(FunctionBindExpressionInput &input) {
+//! Puts the call behind DuckDB's barrier, so the filters next to it run first and remove rows before they cost a call.
+//! Also keeps DuckDB from calling the model while it plans the query.
+static unique_ptr<Expression> PlanModelCall(FunctionBindExpressionInput &input) {
+	bool constant = true;
+	for (auto &argument : input.children) {
+		constant = constant && argument->IsFoldable();
+	}
+	if (constant) {
+		// DuckDB works out constant calls while planning, and tries a failing one several times. Volatile calls wait
+		// until the query runs.
+		input.bound_function.SetStability(FunctionStability::VOLATILE);
+	}
 	return ExpressionBarrier::Wrap(
 	    make_uniq<BoundFunctionExpression>(input.bound_function, std::move(input.children), nullptr));
 }
@@ -60,7 +70,7 @@ static void RegisterModelFunction(ExtensionLoader &loader, const char *name, Log
 	model_function.SetFallible();
 	// The answer depends on the settings, so DuckDB may reuse it within a query but not across queries.
 	model_function.SetStability(FunctionStability::CONSISTENT_WITHIN_QUERY);
-	model_function.SetBindExpressionCallback(RunAfterOtherFilters);
+	model_function.SetBindExpressionCallback(PlanModelCall);
 	loader.RegisterFunction(std::move(model_function));
 }
 

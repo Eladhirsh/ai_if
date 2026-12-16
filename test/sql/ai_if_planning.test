@@ -67,3 +67,18 @@ query I
 EXECUTE ask;
 ----
 true
+
+statement ok
+SET ai_if_mode = 'large';
+
+# Planning a query never asks the model, even when both arguments are constants. DuckDB would otherwise work the
+# answer out while planning, and try a failing model several times.
+query II
+EXPLAIN SELECT id FROM reviews WHERE ai_if('[large=yes] a review', 'The review is positive');
+----
+physical_plan	<REGEX>:.*ai_if\(.*
+
+query II
+EXPLAIN SELECT id FROM reviews WHERE ai_if_prob('a great ' || 'review', 'The review is positive') > 0.5;
+----
+physical_plan	<REGEX>:.*ai_if_prob\(.*
