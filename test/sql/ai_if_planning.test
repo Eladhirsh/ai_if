@@ -88,9 +88,9 @@ statement ok
 CREATE TABLE one_review AS SELECT 'bad' AS content;
 
 query II
-EXPLAIN SELECT content FROM one_review WHERE ai_if(content, 'The review is positive');
+EXPLAIN SELECT content FROM one_review WHERE ai_if_prob(content, 'The review is positive') > 0.5;
 ----
-physical_plan	<REGEX>:.*ai_if\(.*
+physical_plan	<REGEX>:.*ai_if_prob\(.*
 
 # A filter outside a view still runs before the ai_if inside it
 statement ok
