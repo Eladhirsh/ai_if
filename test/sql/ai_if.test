@@ -94,7 +94,7 @@ SET ai_if_mode = 'large';
 foreach marker small=abc small= small=1.5 large=maybe
 
 statement error
-SELECT ai_if_prob('[${marker}] a review', 'p'), ai_if('[${marker}] a review', 'p');
+SELECT ai_if_prob('[{marker}] a review', 'p'), ai_if('[{marker}] a review', 'p');
 ----
 the mock does not understand
 
