@@ -67,24 +67,31 @@ static bool LooksLikeCache(const string &text) {
 	return StringUtil::StartsWith(rest, KEY_END) || StringUtil::StartsWith(KEY_END, rest);
 }
 
+//! Adds the way out to an error about the file
+static IOException CannotUseFile(const std::exception &ex) {
+	return IOException("ai_if cannot use its cache file: %s. Choose another with SET ai_if_cache_path, or SET "
+	                   "ai_if_cache = false",
+	                   ErrorData(ex).RawMessage());
+}
+
 DecisionCache::DecisionCache(string path_p) : path(std::move(path_p)) {
 }
 
 shared_ptr<DecisionCache> DecisionCache::Get(ClientContext &context, const string &path) {
-	auto cache = ObjectCache::GetObjectCache(context).GetOrCreateWithTypePrefix<DecisionCache>(path, path);
+	// The full path, because a relative one means another file after the working directory changes
+	string full_path;
+	try {
+		full_path = FileSystem::GetFileSystem(context).CanonicalizePath(path);
+	} catch (std::exception &ex) {
+		throw CannotUseFile(ex);
+	}
+	auto cache = ObjectCache::GetObjectCache(context).GetOrCreateWithTypePrefix<DecisionCache>(full_path, full_path);
 	lock_guard<mutex> guard(cache->lock);
 	if (!cache->loaded) {
 		cache->Load(context);
 		cache->loaded = true;
 	}
 	return cache;
-}
-
-//! Adds the way out to an error about the file
-static IOException CannotUseFile(const std::exception &ex) {
-	return IOException("ai_if cannot use its cache file: %s. Choose another with SET ai_if_cache_path, or SET "
-	                   "ai_if_cache = false",
-	                   ErrorData(ex).RawMessage());
 }
 
 //! The whole cache file, or an empty string if there is none yet. Fails if the file is something else, so that nothing

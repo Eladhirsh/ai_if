@@ -116,3 +116,33 @@ query I
 SELECT content FROM read_text('{TEST_DIR}/ai_if_replaced.jsonl');
 ----
 my notes
+
+# Two ways to write the path of one file mean one cache
+statement ok
+SET ai_if_cache = true;
+
+statement ok
+SET ai_if_cache_path = '{TEST_DIR}/ai_if_spelling.jsonl';
+
+statement ok
+SELECT ai_if_prob('[small=0.7] a', 'p');
+
+statement ok
+SET ai_if_cache_path = '{TEST_DIR}/./ai_if_spelling.jsonl';
+
+statement ok
+SELECT ai_if_clear_cache();
+
+statement ok
+SET ai_if_cache_path = '{TEST_DIR}/ai_if_spelling.jsonl';
+
+statement ok
+SELECT ai_if_reset_stats();
+
+statement ok
+SELECT ai_if_prob('[small=0.7] a', 'p');
+
+query II
+SELECT cache_hits, small_calls FROM ai_if_stats();
+----
+0	1
