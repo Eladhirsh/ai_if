@@ -6,13 +6,17 @@
 
 Prints tables in Markdown, and writes every run to bench/results.json. Each run starts with an empty cache and with both
 models unloaded and loaded again, because Ollama answers faster when it has just seen the same prompt. Loading is not
-part of the measured time. A full benchmark takes about 15 minutes on an M4 Pro.
+part of the measured time. A full benchmark takes about 30 minutes on an M4 Pro.
+
+Keep the laptop plugged in and awake, with the lid open. The script stops if it runs on battery, and leaves out the time
+of any run during which the machine slept.
 """
 
 import argparse
 import hashlib
 import json
 import platform
+import re
 import statistics
 import subprocess
 import tempfile
@@ -49,6 +53,27 @@ def agreement(answers, reference):
     f1 = 2 * precision * recall / (precision + recall) if precision and recall else None
     same = sum(a is not None and a == r for a, r in pairs)
     return {"rows": len(pairs), "same": same, "precision": precision, "recall": recall, "f1": f1}
+
+
+def slept(wall_seconds, awake_seconds):
+    """macOS stops the awake clock while it sleeps, but not the wall clock. A gap of more than 2 seconds is a sleep."""
+    return wall_seconds - awake_seconds > 2
+
+
+def power_source(pmset_output):
+    """Where the power comes from, as `pmset -g batt` says, or None when it does not say."""
+    match = re.search(r"Now drawing from '([^']+)'", pmset_output)
+    return match.group(1) if match else None
+
+
+def timing(rounds):
+    """Median and range of the seconds, without the rounds during which the machine slept."""
+    awake = [run["seconds"] for run in rounds if not run["slept"]]
+    text = f"{statistics.median(awake):.1f} ({min(awake):.1f} to {max(awake):.1f})" if awake else "-"
+    left_out = len(rounds) - len(awake)
+    if left_out:
+        text += f", {left_out} round{'s' if left_out > 1 else ''} left out: slept"
+    return text
 
 
 def model_key(backend, model, text):
@@ -97,9 +122,9 @@ def run_once(rows, mode, folder, backend="ollama", settings=None):
     connection = connect(rows, mode, cache, backend, settings or {})
     query = f"SELECT id, ai_if(content, '{CONDITION}') AS answer FROM reviews"
 
-    start = time.perf_counter()
+    start, wall_start = time.perf_counter(), time.time()
     connection.execute(f"CREATE TABLE first AS {query}")
-    seconds = time.perf_counter() - start
+    seconds, wall_seconds = time.perf_counter() - start, time.time() - wall_start
     counts = stats(connection)
 
     connection.execute("SELECT ai_if_reset_stats()").fetchall()
@@ -116,6 +141,7 @@ def run_once(rows, mode, folder, backend="ollama", settings=None):
 
     return {
         "seconds": seconds,
+        "slept": slept(wall_seconds, seconds),
         "small_calls": counts["small_calls"],
         "large_calls": counts["large_calls"],
         "unreadable": counts["unreadable"],
@@ -167,7 +193,9 @@ def environment():
     chip = platform.processor()
     if platform.system() == "Darwin":
         chip = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
+    pmset = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout
     return {
+        "power": power_source(pmset),
         "date": time.strftime("%Y-%m-%d"),
         "chip": chip,
         "system": platform.platform(),
@@ -193,11 +221,11 @@ def summarize(runs, labels):
         "|---|---|---|---|---|",
     ]
     for plan, rounds in runs.items():
-        first, seconds = rounds[0], [run["seconds"] for run in rounds]
+        first = rounds[0]
         correct = agreement(first["answers"], labels)
         lines.append(
             f"| {plan} | {first['small_calls']} | {first['large_calls']} "
-            f"| {statistics.median(seconds):.1f} ({min(seconds):.1f} to {max(seconds):.1f}) "
+            f"| {timing(rounds)} "
             f"| {percent(correct['same'], correct['rows'])} |"
         )
     lines += [
@@ -242,6 +270,14 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "bench/results.json")
     arguments = parser.parse_args()
 
+    if arguments.backend == "ollama":
+        setup = environment()
+        if setup["power"] == "Battery Power":
+            parser.error("the laptop runs on battery: plug it in, so that the times are comparable")
+        print(f"{setup}\n", flush=True)
+    else:
+        setup = {"backend": "mock"}
+
     rows = duckdb.sql(f"SELECT label, title, content FROM '{SAMPLE}'").fetchall()
     labels = [label == 1 for label, _, _ in rows]
     runs = {plan: [] for plan in PLANS}
@@ -263,7 +299,6 @@ def main():
     for check in order:
         print(f"| `{check['filter']}` | {check['rows_passing']} | {check['calls']} |")
 
-    setup = environment() if arguments.backend == "ollama" else {"backend": "mock"}
     result = {"environment": setup, "labels": labels, "runs": runs, "filter_order": order}
     arguments.output.write_text(json.dumps(result) + "\n")
 

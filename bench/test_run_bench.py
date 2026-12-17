@@ -33,6 +33,26 @@ class Scores(unittest.TestCase):
         self.assertIsNone(score["f1"])
 
 
+class Conditions(unittest.TestCase):
+    def test_a_run_slept_when_the_wall_clock_ran_ahead(self):
+        self.assertFalse(run_bench.slept(wall_seconds=100.5, awake_seconds=100.0))
+        self.assertTrue(run_bench.slept(wall_seconds=160.0, awake_seconds=100.0))
+
+    def test_the_power_source_is_read_from_pmset(self):
+        self.assertEqual(run_bench.power_source("Now drawing from 'AC Power'\n -InternalBattery-0"), "AC Power")
+        self.assertEqual(run_bench.power_source("Now drawing from 'Battery Power'\n"), "Battery Power")
+        self.assertIsNone(run_bench.power_source(""))
+
+    def test_a_round_that_slept_has_no_time(self):
+        rounds = [
+            {"seconds": 10.0, "slept": False},
+            {"seconds": 90.0, "slept": True},
+            {"seconds": 12.0, "slept": False},
+        ]
+        self.assertEqual(run_bench.timing(rounds), "11.0 (10.0 to 12.0), 1 round left out: slept")
+        self.assertEqual(run_bench.timing(rounds[1:2]), "-, 1 round left out: slept")
+
+
 class MockRuns(unittest.TestCase):
     """12 clear yes, 12 clear no, then one confident mistake and one unsure row of the small model."""
 
@@ -62,6 +82,7 @@ class MockRuns(unittest.TestCase):
         run = self.run_mode("cascade")
         self.assertEqual(run["rerun_calls"], 0)
         self.assertEqual(run["rerun_changed"], 0)
+        self.assertFalse(run["slept"])
 
 
 class FilterOrder(unittest.TestCase):
