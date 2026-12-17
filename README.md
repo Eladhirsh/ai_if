@@ -197,8 +197,12 @@ mkdir -p data && ./build/release/duckdb < scripts/make_sample.sql
 ```
 
 It runs the large model alone and then the cascade on the 500 reviews, compares them, runs the query again from the
-cache, and shows that a cheap filter keeps rows away from the model. It takes about four minutes, most of it the large
+cache, and shows that a cheap filter keeps rows away from the model. It takes about three minutes, most of it the large
 model's run.
+
+The cascade looks faster in the demo than in the benchmark: 24 seconds instead of 35. It runs right after the large
+model's run, while Ollama still has recent prompts in memory. The benchmark unloads both models before every run, so
+[bench/results.md](bench/results.md) has the fair comparison.
 
 ## Limitations
 
