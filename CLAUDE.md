@@ -17,7 +17,7 @@ A C++ DuckDB extension that adds `ai_if(text, condition)`, a semantic filter ans
 
 ## Build and test
 
-- Build: `OVERRIDE_GIT_DESCRIBE=v2.0.1 GEN=ninja make` (release), or the same with `make debug`. The version must be set, or the Python package may refuse the extension.
+- Build: `GEN=ninja make` (release) or `GEN=ninja make debug`. The `Makefile` sets the DuckDB version, v2.0.1; change it there when the submodule moves.
 - Shell with the extension loaded: `./build/release/duckdb`.
 - Tests: `make test`. Tests must use `SET ai_if_backend = 'mock';` so they pass without Ollama, locally and in CI.
 - The Python benchmark must use the duckdb package version that matches the `duckdb/` submodule exactly, or the extension will not load.

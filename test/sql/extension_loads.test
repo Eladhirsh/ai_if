@@ -1,0 +1,10 @@
+# name: test/sql/extension_loads.test
+# description: ai_if is linked into the test runner and loads
+# group: [sql]
+
+require ai_if
+
+query I
+SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'ai_if';
+----
+true

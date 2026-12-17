@@ -1,0 +1,170 @@
+# name: test/sql/ai_if_cache.test
+# description: ai_if asks a model only once for the same model, condition and text
+# group: [sql]
+
+require ai_if
+
+statement ok
+SET ai_if_cache_path = '{TEST_DIR}/ai_if_cache.jsonl';
+
+statement ok
+SET ai_if_backend = 'mock';
+
+statement ok
+SET ai_if_mode = 'small';
+
+statement ok
+CREATE TABLE reviews AS
+SELECT * FROM (VALUES (1, '[small=0.83] [large=no] a'), (2, '[small=0.1] [large=yes] b'),
+                      (3, '[small=unreadable] [large=yes] c'), (4, NULL)) reviews(id, content);
+
+query II
+SELECT id, ai_if(content, 'The review is positive') FROM reviews ORDER BY id;
+----
+1	true
+2	false
+3	NULL
+4	NULL
+
+query IIII
+SELECT rows, cache_hits, small_calls, unreadable FROM ai_if_stats();
+----
+3	0	3	1
+
+# The same query again gives the same answers without a call, the unreadable one included
+query II
+SELECT id, ai_if(content, 'The review is positive') FROM reviews ORDER BY id;
+----
+1	true
+2	false
+3	NULL
+4	NULL
+
+query IIII
+SELECT rows, cache_hits, small_calls, unreadable FROM ai_if_stats();
+----
+6	3	3	1
+
+# ai_if_prob shares the small model's answers
+query II
+SELECT id, ai_if_prob(content, 'The review is positive') FROM reviews ORDER BY id;
+----
+1	0.83
+2	0.1
+3	NULL
+4	NULL
+
+query IIII
+SELECT rows, cache_hits, small_calls, unreadable FROM ai_if_stats();
+----
+9	6	3	1
+
+# A call written twice, and a text that appears twice, are asked once
+statement ok
+SELECT ai_if_reset_stats();
+
+query II
+SELECT ai_if(content, 'twice'), ai_if(content, 'twice') FROM (VALUES ('a great d'), ('a great d')) two(content);
+----
+true	true
+true	true
+
+query III
+SELECT rows, cache_hits, small_calls FROM ai_if_stats();
+----
+4	3	1
+
+# Another mode asks another model
+statement ok
+SET ai_if_mode = 'large';
+
+query I
+SELECT ai_if('[small=0.83] [large=no] a', 'The review is positive');
+----
+false
+
+# So does another model name, and another backend: nothing listens on port 1
+statement ok
+SELECT ai_if_reset_stats();
+
+statement ok
+SET ai_if_large_model = 'other';
+
+query I
+SELECT ai_if('[small=0.83] [large=no] a', 'The review is positive');
+----
+false
+
+query II
+SELECT cache_hits, large_calls FROM ai_if_stats();
+----
+0	1
+
+statement ok
+SET ai_if_backend = 'ollama';
+
+statement ok
+SET ai_if_url = 'http://localhost:1';
+
+statement error
+SELECT ai_if('[small=0.83] [large=no] a', 'The review is positive');
+----
+Is Ollama running
+
+statement ok
+SET ai_if_backend = 'mock';
+
+# Text and condition cannot run into each other: both pairs here would join to 'abc great'
+statement ok
+SELECT ai_if_reset_stats();
+
+query II
+SELECT ai_if('bc great', 'a'), ai_if('c great', 'ab');
+----
+true	true
+
+query I
+SELECT sum(cache_hits) FROM ai_if_stats();
+----
+0
+
+# With the cache off, every row is a call
+statement ok
+SET ai_if_cache = false;
+
+statement ok
+SELECT ai_if_reset_stats();
+
+query I
+SELECT ai_if(content, 'c') FROM (VALUES ('great b'), ('great b'), ('great b')) three(content);
+----
+true
+true
+true
+
+query III
+SELECT rows, cache_hits, large_calls FROM ai_if_stats();
+----
+3	0	3
+
+# A failed call is not remembered
+statement ok
+SET ai_if_cache = true;
+
+statement ok
+SELECT ai_if_reset_stats();
+
+statement error
+SELECT ai_if('[error] e', 'c');
+----
+the mock model failed
+
+statement error
+SELECT ai_if('[error] e', 'c');
+----
+the mock model failed
+
+query II
+SELECT cache_hits, large_calls FROM ai_if_stats();
+----
+0	2

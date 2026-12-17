@@ -36,7 +36,7 @@ Existing DuckDB extensions already call LLMs from SQL: flock (`llm_filter`), ope
 - **Data:** Amazon review polarity from Hugging Face (`fancyzhx/amazon_polarity`, test split, columns `label` with 0 negative and 1 positive, `title`, `content`). Read once with DuckDB's `hf://` support and saved as a small local Parquet sample.
 - **Test condition:** `'The review is positive'`, scored against `label = 1`.
 - **HTTP and JSON:** use the copies DuckDB already bundles. cpp-httplib is in `duckdb/third_party/httplib` (add that include directory in `CMakeLists.txt`, as the open_prompt extension does), and yyjson is in `duckdb/third_party/yyjson` (namespace `duckdb_yyjson`). Plain HTTP to localhost needs no OpenSSL, so remove the template's OpenSSL dependency from `vcpkg.json` and `CMakeLists.txt`.
-- **Testing without a model:** a `mock` backend selected with a setting, so the sqllogictests and the template's GitHub Actions CI pass without Ollama. The mock reads markers written into the test text, so tests control exactly what each model "says": `[small=0.83]` sets the small model's probability of yes and `[large=yes]` or `[large=no]` sets the large model's answer. Text with no marker falls back to a keyword rule (yes if it contains a word from a short positive list). This makes the cascade's calibration and routing testable row by row.
+- **Testing without a model:** a `mock` backend selected with a setting, so the sqllogictests and the template's GitHub Actions CI pass without Ollama. The mock reads markers written into the test text, so tests control exactly what each model "says": `[small=0.83]` sets the small model's probability of yes and `[large=yes]` or `[large=no]` sets the large model's answer. `[small=unreadable]` and `[large=unreadable]` give an answer that is neither, `[error]` makes the call fail, and `[slow]` makes it take 10 milliseconds. Text with no marker falls back to a keyword rule (yes if it contains a word from a short positive list). This makes the cascade's calibration and routing testable row by row.
 
 ## SQL surface
 
@@ -44,9 +44,9 @@ Existing DuckDB extensions already call LLMs from SQL: flock (`llm_filter`), ope
 |---|---|---|
 | `ai_if(text, condition)` | scalar, BOOLEAN | The operator. Mode and models come from settings. |
 | `ai_if_prob(text, condition)` | scalar, DOUBLE | The small model's probability of yes. Useful for the demo and for debugging calibration. |
-| `ai_if_stats()` | table function | One row per condition seen in this session: rows evaluated, cache hits, small calls, large calls, calibration rows, learned thresholds, time spent in model calls. |
-| `ai_if_reset_stats()` | scalar or pragma | Clears the counters. |
-| `ai_if_clear_cache()` | scalar or pragma | Empties the decision cache. |
+| `ai_if_stats()` | table function | One row per condition seen in this session: rows that needed an answer, cache hits, small calls, large calls, unreadable answers, seconds spent in model calls. Phase 4 adds calibration rows and learned thresholds. |
+| `ai_if_reset_stats()` | scalar, BOOLEAN | Clears the counters. |
+| `ai_if_clear_cache()` | scalar, BOOLEAN | Empties the decision cache, in memory and on disk. |
 
 Settings, registered as extension options and changed with `SET`:
 
@@ -67,13 +67,13 @@ Settings, registered as extension options and changed with `SET`:
 1. **Prompt.** A fixed template, versioned with a constant (`PROMPT_VERSION = 1`) that goes into the cache key:
    - system: `Answer with exactly one word: yes or no.`
    - user: `Condition: {condition}\nText: {text}\nDoes the condition hold for the text?`
-2. **Request.** `POST /api/chat` with `stream: false`, `think: false`, `options: {temperature: 0, num_predict: 1}`, `logprobs: true`, `top_logprobs: 10`. Ollama returns log probabilities since v0.12.11 and allows `top_logprobs` from 0 to 20.
-3. **Probability of yes.** From the first generated token's `top_logprobs`, sum `exp(logprob)` over tokens that match `yes` after trimming spaces and ignoring case, and the same for `no`. Then `p_yes = yes / (yes + no)`. If neither appears, the answer is unreadable, and is counted in the stats. An unreadable small answer sends the row to the large model. An unreadable large answer returns NULL. (The generated text is no help: with one generated token it is the top token, which was already checked.)
+2. **Request.** `POST /api/chat` with `stream: false`, `think: false`, `truncate: false`, `options: {temperature: 0, num_predict: 1}`, `logprobs: true`, `top_logprobs: 10`. Ollama returns log probabilities since v0.12.11 and allows `top_logprobs` from 0 to 20.
+3. **Probability of yes.** From the first generated token's `top_logprobs`, sum `exp(logprob)` over tokens that match `yes` after trimming spaces and ignoring case, and the same for `no`. Then `p_yes = yes / (yes + no)`. If neither appears, the answer is unreadable, and is counted in the stats. In the cascade, an unreadable small answer sends the row to the large model. In `small` mode it returns NULL, so that mode never calls the large model. An unreadable large answer returns NULL. (The generated text is no help: with one generated token it is the top token, which was already checked.)
 4. **Decision.** `answer = p_yes >= 0.5`.
 
 How the function is declared to DuckDB:
 - **It can fail.** `ai_if` and `ai_if_prob` call `SetFallible()`, so a timeout is a normal error and not an internal one.
-- **Stable within one query only** (`CONSISTENT_WITHIN_QUERY`), because `SET ai_if_mode` changes the answer. DuckDB can then share repeated calls inside a query.
+- **Volatile** (`VOLATILE`). With any other setting DuckDB answers constant calls while it plans the query, so `EXPLAIN` calls the model and a failing call is tried up to five times. The cost is that DuckDB does not share the same call written twice in a query. The decision cache does that instead.
 - **Runs last.** `ai_if` wraps itself in DuckDB's `ExpressionBarrier`, so neighboring filters run first whatever order the user wrote. If this does not work from an extension, document the limit in the README: write cheap conditions first.
 
 ## The adaptive cascade
@@ -95,11 +95,13 @@ For each condition in a query, keep one shared state object, protected by a mute
 ## The decision cache
 
 - Two kinds of entry, both keyed by SHA-256 over length-prefixed parts:
-  - model answer: backend, model, `PROMPT_VERSION`, condition, text. Value: `p_yes` and the answer.
+  - model answer: backend, model, `PROMPT_VERSION`, condition, text. Value: `p_yes`, or null for an unreadable answer. The answer follows from it.
   - final cascade answer: backend, both models, target, calibration rows, `PROMPT_VERSION`, condition, text. Value: the answer.
 - The backend is in the key so mock answers can never be served as real ones. Each test uses its own temporary cache path.
 - The final cascade answer is cached because cutoffs are learned per query. Without it, the same row could get a different answer under another filter or thread order.
-- In memory: a hash map behind a mutex. On disk: an append-only JSONL file at `ai_if_cache_path`, loaded on first use.
+- In memory: a hash map behind a mutex, shared by all connections to the database. On disk: an append-only JSONL file at `ai_if_cache_path`, loaded on first use. Each answer is written as soon as it arrives, so an interrupted query keeps what it paid for.
+- Whether the file can be used is checked before the first model call. A file with other contents is refused, both when it is loaded and before `ai_if_clear_cache()` empties it.
+- If two threads ask the same question at the same time, both calls are made and the first answer is kept for both.
 - Do not write to DuckDB tables from inside the scalar function.
 - A rerun of the same query makes zero model calls and returns the same rows, which addresses run-to-run variance (unit 9).
 
@@ -107,20 +109,23 @@ For each condition in a query, keep one shared state object, protected by a mute
 
 Requests go out one at a time per DuckDB thread. Sending several at once was measured on this laptop and did not help: the 7B model took 281 ms per row with 1 request in flight and 283 ms with 8, with `OLLAMA_NUM_PARALLEL=8`. These calls are almost all prompt reading, which already fills the GPU. The README reports this measurement.
 
-- Check for a DuckDB interrupt before every request, so Ctrl-C works inside a chunk. All 500 sample rows arrive as one chunk.
+- Check for a DuckDB interrupt before every request, so Ctrl-C and `max_execution_time` work inside a chunk. All 500 sample rows arrive as one chunk.
 - Set a request timeout. Timeouts and HTTP errors raise a clear DuckDB error that names the model and URL.
 - NULL text or NULL condition returns NULL without a model call.
+- A text too long for the model's context raises an error. By default Ollama would cut it and answer from the rest.
 - Never hold the shared state mutex during a model call.
 
 ## File layout
 
 ```
 src/ai_if_extension.cpp   registers functions and settings
+src/ai_if_settings.cpp    the settings: defaults, checks, reading them
 src/ai_if_function.cpp    per-chunk flow: NULLs, cache, routing
-src/model_backend.cpp     Ollama client, mock, probability parsing
+src/model_backend.cpp     chooses the backend, and holds the mock
+src/ollama_backend.cpp    Ollama client and probability parsing
 src/cascade.cpp           threshold selection and routing, no I/O
-src/decision_cache.cpp    memory map and JSONL file
-src/session_state.cpp     counters and per-query calibration
+src/decision_cache.cpp    memory map and JSONL file, ai_if_clear_cache
+src/session_state.cpp     counters, ai_if_stats, and per-query calibration
 ```
 
 ## Working method: test-driven, with gstack
@@ -131,7 +136,7 @@ Every feature goes red, green, refactor:
 2. **Green.** Write the least code that makes it pass.
 3. **Refactor.** Clean up with all tests still green, then commit.
 
-Pure logic that SQL cannot reach easily (probability parsing from Ollama's JSON, threshold selection) gets its own small C++ functions with focused tests, exposed through the mock backend or a debug SQL function such as `ai_if_debug_thresholds(...)`.
+Pure logic that SQL cannot reach easily (probability parsing from Ollama's JSON, threshold selection) gets its own small C++ functions with focused tests, exposed through the mock backend or a debug SQL function such as `ai_if_debug_thresholds(...)` or `ai_if_debug_p_yes(reply)`.
 
 gstack skills used along the way:
 - `/plan-eng-review` once, on `PLAN.md`, before Phase 1, to lock the architecture.
@@ -186,8 +191,10 @@ Work in this order, following the schedule above. Stop at the end of each phase,
 
 ### Phase 1: scaffold
 - Create the repo from `duckdb/extension-template` with submodules, then run `python3 scripts/bootstrap-template.py ai_if`.
-- Remove OpenSSL. Link `duckdb_yyjson` into the loadable extension, as DuckDB's json extension does. Build with `OVERRIDE_GIT_DESCRIBE=v2.0.1 GEN=ninja make`; without the version, DuckDB stamps a development version and the released Python package may refuse the extension.
-- Limit CI to macOS arm64 and Linux amd64.
+- Remove OpenSSL. Link `duckdb_yyjson` into the loadable extension, as DuckDB's json extension does. Build with `GEN=ninja make`. The `Makefile` sets `OVERRIDE_GIT_DESCRIBE=v2.0.1`; without it DuckDB stamps a development version and the released Python package may refuse the extension.
+- Link `ai_if` into the shell with `duckdb_extension_statically_link(ai_if)` in `extension_config.cmake`. DuckDB 2.0 links an extension from outside its own tree only if it is named there.
+- Limit CI to macOS arm64 and Linux amd64, and turn off the reduced mode that skips macOS on pull requests.
+- `scripts/check_loadable.py` loads the built extension file into the released Python package, because `make test` uses the copy linked into the test runner.
 - The first build compiles all of DuckDB and is slow; later builds are incremental.
 - **Evidence:** `./build/release/duckdb -c "SELECT 1"` works with the extension loaded, `SELECT version()` says `v2.0.1`, and Python `duckdb==2.0.1` loads the built extension.
 

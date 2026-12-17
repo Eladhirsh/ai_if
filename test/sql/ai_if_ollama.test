@@ -1,0 +1,76 @@
+# name: test/sql/ai_if_ollama.test
+# description: reading Ollama's replies and reporting its errors, without needing Ollama
+# group: [sql]
+
+require ai_if
+
+statement ok
+SET ai_if_cache = false;
+
+# A real reply from qwen2.5:0.5b, shortened. Spellings of yes and no are added up.
+query I
+SELECT round(ai_if_debug_p_yes('{"message":{"role":"assistant","content":"yes"},"logprobs":[{"token":"yes","logprob":-0.460085928440094,"top_logprobs":[{"token":"yes","logprob":-0.460085928440094},{"token":"Yes","logprob":-1.0175809860229492},{"token":"no","logprob":-5.118165016174316},{"token":"No","logprob":-7.242959022521973},{"token":"positive","logprob":-8.148982048034668},{"token":" Yes","logprob":-9.294398307800293},{"token":" yes","logprob":-10.335101127624512},{"token":"YES","logprob":-10.580962181091309}]}]}'), 4);
+----
+0.9933
+
+# Only the first token counts
+query I
+SELECT ai_if_debug_p_yes('{"logprobs":[{"top_logprobs":[{"token":"no","logprob":-0.1}]},{"top_logprobs":[{"token":"yes","logprob":-0.1}]}]}');
+----
+0.0
+
+# Neither yes nor no, or no token at all, is unreadable
+query II
+SELECT ai_if_debug_p_yes('{"logprobs":[{"top_logprobs":[{"token":"maybe","logprob":-0.1},{"token":"yesterday","logprob":-3}]}]}'),
+       ai_if_debug_p_yes('{"logprobs":[]}');
+----
+NULL	NULL
+
+# A token without a probability is skipped
+query I
+SELECT ai_if_debug_p_yes('{"logprobs":[{"top_logprobs":[{"token":"yes"},{"token":"no","logprob":-0.1}]}]}');
+----
+0.0
+
+# Ollama before 0.12.11 ignores the request for log probabilities
+statement error
+SELECT ai_if_debug_p_yes('{"message":{"role":"assistant","content":"yes"}}');
+----
+no log probabilities in the reply. ai_if needs Ollama 0.12.11 or later
+
+statement error
+SELECT ai_if_debug_p_yes('<html>not Ollama</html>');
+----
+the reply is not JSON
+
+# Nothing listens on port 1. The error names the model and the address.
+statement ok
+SET ai_if_url = 'http://localhost:1';
+
+statement ok
+SET ai_if_mode = 'small';
+
+statement error
+SELECT ai_if('a review', 'The review is positive');
+----
+<REGEX>:.*IO Error.*qwen2.5:0.5b.*http://localhost:1.*Is Ollama running.*
+
+statement ok
+SET ai_if_mode = 'large';
+
+statement error
+SELECT ai_if('a review', 'The review is positive');
+----
+<REGEX>:.*IO Error.*qwen2.5:7b.*http://localhost:1.*Is Ollama running.*
+
+# NULL needs no model call, so it works without a server
+query I
+SELECT ai_if(content, 'The review is positive') FROM (VALUES (NULL::VARCHAR)) reviews(content);
+----
+NULL
+
+# The request Ollama gets. A change to the prompt must show up here.
+query I
+SELECT ai_if_debug_request('qwen2.5:0.5b', 'It says "wow"', 'The review is positive');
+----
+{"model":"qwen2.5:0.5b","messages":[{"role":"system","content":"Answer with exactly one word: yes or no."},{"role":"user","content":"Condition: The review is positive\nText: It says \"wow\"\nDoes the condition hold for the text?"}],"stream":false,"think":false,"truncate":false,"options":{"temperature":0,"num_predict":1},"logprobs":true,"top_logprobs":10}

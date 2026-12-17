@@ -1,0 +1,63 @@
+# name: test/sql/ai_if_settings.test
+# description: the ai_if settings have the documented defaults and reject bad values
+# group: [sql]
+
+require ai_if
+
+query IIIII
+SELECT current_setting('ai_if_backend'), current_setting('ai_if_url'), current_setting('ai_if_mode'),
+       current_setting('ai_if_small_model'), current_setting('ai_if_large_model');
+----
+ollama	http://localhost:11434	cascade	qwen2.5:0.5b	qwen2.5:7b
+
+statement error
+SET ai_if_backend = 'openai';
+----
+ai_if_backend must be one of: ollama, mock
+
+statement error
+SET ai_if_mode = 'medium';
+----
+ai_if_mode must be one of: small, large, cascade
+
+statement error
+SET ai_if_mode = NULL;
+----
+ai_if_mode must be one of: small, large, cascade
+
+# Values are not case sensitive
+statement ok
+SET ai_if_mode = 'SMALL';
+
+query I
+SELECT current_setting('ai_if_mode');
+----
+small
+
+# Plain HTTP to a host and an optional port. Anything else would fail later, or be ignored.
+foreach url https://example.com http://localhost:114340 http://localhost:0 http://localhost:abc http://user:secret@localhost http://localhost:11434/proxy http:// localhost:11434
+
+statement error
+SET ai_if_url = '{url}';
+----
+ai_if_url must look like http://localhost:11434
+
+endloop
+
+foreach url http://localhost http://127.0.0.1:11434/ http://[::1]:11434
+
+statement ok
+SET ai_if_url = '{url}';
+
+endloop
+
+# The cache is on unless the user turns it off
+query I
+SELECT current_setting('ai_if_cache');
+----
+true
+
+statement error
+SET ai_if_cache = NULL;
+----
+ai_if_cache must be true or false

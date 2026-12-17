@@ -1,0 +1,117 @@
+# name: test/sql/ai_if_stats.test
+# description: ai_if_stats counts the rows and model calls of each condition
+# group: [sql]
+
+require ai_if
+
+statement ok
+SET ai_if_cache = false;
+
+statement ok
+SET ai_if_backend = 'mock';
+
+statement ok
+CREATE TABLE reviews AS
+SELECT * FROM (VALUES (1, '[small=0.9] [large=no] a'), (2, '[small=unreadable] [large=yes] b'), (3, NULL))
+reviews(id, content);
+
+# Nothing has run yet
+query I
+SELECT count(*) FROM ai_if_stats();
+----
+0
+
+# Each mode calls its own model. The row with NULL text costs nothing and is not counted.
+statement ok
+SET ai_if_mode = 'small';
+
+query I
+SELECT count(*) FROM reviews WHERE ai_if(content, 'The review is positive');
+----
+1
+
+query IIIII
+SELECT condition, rows, small_calls, large_calls, unreadable FROM ai_if_stats();
+----
+The review is positive	2	2	0	1
+
+statement ok
+SET ai_if_mode = 'large';
+
+query I
+SELECT count(*) FROM reviews WHERE ai_if(content, 'The review is positive');
+----
+1
+
+query IIIII
+SELECT condition, rows, small_calls, large_calls, unreadable FROM ai_if_stats();
+----
+The review is positive	4	2	2	1
+
+# One line per condition. ai_if_prob counts too.
+query I
+SELECT count(ai_if_prob(content, 'It is about a book')) FROM reviews;
+----
+1
+
+query IIIII
+SELECT condition, rows, small_calls, large_calls, unreadable FROM ai_if_stats() ORDER BY condition;
+----
+It is about a book	2	2	0	1
+The review is positive	4	2	2	1
+
+# A failed call was still a call
+statement error
+SELECT ai_if('[slow] [error] a review', 'It fails');
+----
+the mock model failed
+
+query II
+SELECT rows, large_calls FROM ai_if_stats() WHERE condition = 'It fails';
+----
+1	1
+
+# Time is counted in seconds, for calls that work and calls that fail. A slow call takes at least 0.01.
+query I
+SELECT ai_if('[slow] a great review', 'It is slow');
+----
+true
+
+query II
+SELECT condition, model_seconds BETWEEN 0.01 AND 5 FROM ai_if_stats() WHERE condition IN ('It fails', 'It is slow')
+ORDER BY condition;
+----
+It fails	true
+It is slow	true
+
+# Planning does not reset anything
+query II
+EXPLAIN SELECT ai_if_reset_stats();
+----
+physical_plan	<REGEX>:.*ai_if_reset_stats.*
+
+query I
+SELECT count(*) FROM ai_if_stats();
+----
+4
+
+query I
+SELECT ai_if_reset_stats();
+----
+true
+
+query I
+SELECT count(*) FROM ai_if_stats();
+----
+0
+
+# Other connections have their own counts
+query I
+SELECT ai_if('[large=yes] a', 'The review is positive');
+----
+true
+
+query I con2
+SELECT count(*) FROM ai_if_stats();
+----
+0

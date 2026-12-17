@@ -1,0 +1,161 @@
+# name: test/sql/ai_if_cache_file.test
+# description: the decision cache is kept in a JSONL file between sessions
+# group: [sql]
+
+require ai_if
+
+load {TEST_DIR}/ai_if_cache_file.db
+
+query I
+SELECT current_setting('ai_if_cache_path');
+----
+.ai_if_cache.jsonl
+
+foreach path '' NULL
+
+statement error
+SET ai_if_cache_path = {path};
+----
+ai_if_cache_path needs a file name
+
+endloop
+
+statement ok
+SET ai_if_cache_path = '{TEST_DIR}/ai_if_cache_file.jsonl';
+
+statement ok
+SET ai_if_backend = 'mock';
+
+statement ok
+CREATE TABLE reviews AS
+SELECT * FROM (VALUES (1, '[small=0.1234567890123456] a'), (2, '[small=unreadable] b'), (3, '[small=1] c'))
+reviews(id, content);
+
+statement ok
+CREATE TABLE before AS SELECT id, ai_if_prob(content, 'p') AS p_yes FROM reviews;
+
+query II
+SELECT * FROM before ORDER BY id;
+----
+1	0.1234567890123456
+2	NULL
+3	1.0
+
+# One line per decision. The text itself is not in the file.
+query II
+SELECT len(string_split(content, chr(10))) - 1, contains(content, 'small') FROM read_text('{TEST_DIR}/ai_if_cache_file.jsonl');
+----
+3	false
+
+# A new session gets the same answers without a call
+restart
+
+statement ok
+SET ai_if_cache_path = '{TEST_DIR}/ai_if_cache_file.jsonl';
+
+statement ok
+SET ai_if_backend = 'mock';
+
+query I
+SELECT count(*) FROM (SELECT id, ai_if_prob(content, 'p') AS p_yes FROM reviews EXCEPT SELECT * FROM before);
+----
+0
+
+query III
+SELECT rows, cache_hits, small_calls FROM ai_if_stats();
+----
+3	3	0
+
+# Damaged lines are skipped: not JSON, not a decision, a probability that cannot be one, and a last line that was cut off
+statement ok
+COPY (SELECT encode(lines[1] || chr(10) || 'not JSON' || chr(10) || '{"key":"abc"}' || chr(10) ||
+                    regexp_replace(lines[3], ':1.0}', ':1.5}') || chr(10) || left(lines[2], 30))
+      FROM (SELECT string_split(content, chr(10)) AS lines FROM read_text('{TEST_DIR}/ai_if_cache_file.jsonl')))
+TO '{TEST_DIR}/ai_if_cache_damaged.jsonl' (FORMAT BLOB);
+
+statement ok
+SET ai_if_cache_path = '{TEST_DIR}/ai_if_cache_damaged.jsonl';
+
+statement ok
+SELECT ai_if_reset_stats();
+
+query I
+SELECT count(*) FROM (SELECT id, ai_if_prob(content, 'p') AS p_yes FROM reviews EXCEPT SELECT * FROM before);
+----
+0
+
+query III
+SELECT rows, cache_hits, small_calls FROM ai_if_stats();
+----
+3	1	2
+
+# The new answers did not end up on the line that was cut off
+restart
+
+statement ok
+SET ai_if_cache_path = '{TEST_DIR}/ai_if_cache_damaged.jsonl';
+
+statement ok
+SET ai_if_backend = 'mock';
+
+query I
+SELECT count(*) FROM (SELECT id, ai_if_prob(content, 'p') AS p_yes FROM reviews EXCEPT SELECT * FROM before);
+----
+0
+
+query III
+SELECT rows, cache_hits, small_calls FROM ai_if_stats();
+----
+3	3	0
+
+# A file that is something else is left alone
+statement ok
+COPY (SELECT 'my notes') TO '{TEST_DIR}/ai_if_notes.txt' (FORMAT csv, HEADER false);
+
+statement ok
+SET ai_if_cache_path = '{TEST_DIR}/ai_if_notes.txt';
+
+statement error
+SELECT ai_if_prob('a', 'p');
+----
+is not an ai_if cache file
+
+query I
+SELECT trim(content, chr(10)) FROM read_text('{TEST_DIR}/ai_if_notes.txt');
+----
+my notes
+
+# A file that cannot be written stops the query before it pays for a call
+statement ok
+SELECT ai_if_reset_stats();
+
+statement ok
+SET ai_if_cache_path = '{TEST_DIR}/no_such_directory/cache.jsonl';
+
+statement error
+SELECT ai_if_prob('a', 'p');
+----
+<REGEX>:.*no_such_directory/cache.jsonl.*ai_if_cache_path.*
+
+# The same for one that cannot be read, such as a directory
+statement ok
+SET ai_if_cache_path = '{TEST_DIR}';
+
+statement error
+SELECT ai_if_prob('a', 'p');
+----
+<REGEX>:.*ai_if cannot use its cache file.*ai_if_cache_path.*
+
+query I
+SELECT count(*) FROM ai_if_stats();
+----
+0
+
+# With the cache off the file does not matter
+statement ok
+SET ai_if_cache = false;
+
+query I
+SELECT ai_if_prob('[small=0.7] a', 'p');
+----
+0.7

@@ -1,0 +1,101 @@
+# name: test/sql/ai_if.test
+# description: ai_if answers from the mock backend, whose markers fix what each model says
+# group: [sql]
+
+require ai_if
+
+statement ok
+SET ai_if_cache = false;
+
+statement ok
+SET ai_if_backend = 'mock';
+
+# The small model says yes at 0.5 or above
+statement ok
+SET ai_if_mode = 'small';
+
+query I
+SELECT ai_if('[small=0.83] a review', 'The review is positive');
+----
+true
+
+query I
+SELECT ai_if('[small=0.17] a review', 'The review is positive');
+----
+false
+
+# The large model ignores the small model's marker
+statement ok
+SET ai_if_mode = 'large';
+
+query I
+SELECT ai_if('[small=0.83] [large=no] a review', 'The review is positive');
+----
+false
+
+# NULL in either argument gives NULL
+query II
+SELECT ai_if(NULL, 'The review is positive'), ai_if('[large=yes] a review', NULL);
+----
+NULL	NULL
+
+# In a WHERE clause only the rows with a yes remain, and NULL text is dropped
+query I
+SELECT id
+FROM (VALUES (1, '[large=yes] a'), (2, '[large=no] b'), (3, NULL), (4, '[large=yes] d')) reviews(id, content)
+WHERE ai_if(content, 'The review is positive')
+ORDER BY id;
+----
+1
+4
+
+# With no marker the mock says yes when it finds a positive word
+query II
+SELECT ai_if('A great book.', 'The review is positive'), ai_if('A greater waste of time.', 'The review is positive');
+----
+true	false
+
+# An answer that is neither yes nor no gives NULL
+statement ok
+SET ai_if_mode = 'small';
+
+query I
+SELECT ai_if('[small=unreadable] a review', 'The review is positive');
+----
+NULL
+
+statement ok
+SET ai_if_mode = 'large';
+
+query I
+SELECT ai_if('[large=unreadable] a review', 'The review is positive');
+----
+NULL
+
+# A model that fails stops the query with an ordinary error, not an internal one
+statement error
+SELECT ai_if('[error] a review', 'The review is positive');
+----
+Invalid Input Error: the mock model failed
+
+# The cascade is not written yet
+statement ok
+SET ai_if_mode = 'cascade';
+
+statement error
+SELECT ai_if('a review', 'The review is positive');
+----
+ai_if_mode 'cascade' is not written yet
+
+statement ok
+SET ai_if_mode = 'large';
+
+# A mistyped marker is an error, so it cannot make a test pass by accident
+foreach marker small=abc small= small=1.5 large=maybe
+
+statement error
+SELECT ai_if_prob('[{marker}] a review', 'p'), ai_if('[{marker}] a review', 'p');
+----
+the mock does not understand
+
+endloop
