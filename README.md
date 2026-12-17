@@ -224,7 +224,12 @@ model's run, while Ollama still has recent prompts in memory. The benchmark unlo
 - Run-to-run variance. With the cache on, a rerun returns the same answers by design. With it off, the answers did not
   change across three runs on this machine, because they come from probabilities rather than sampled text. Other
   hardware, other Ollama versions or a new download of a model could change them, and that was not tested.
-- One condition, one dataset and 500 rows were measured. Sentiment is easy for both models; a harder condition would
+- A small model can be wrong in a way the cascade detects but cannot fix. For "The review is negative" on the same
+  500 reviews, `qwen2.5:0.5b` answered backwards: it scored positive reviews as negative and the reverse. The cascade
+  learned no cutoffs and sent every row to the large model. It agreed with the large model on all 500 rows, but cost 64
+  small-model calls more than the large model alone. Which conditions a small model handles has to be measured, and
+  `ai_if_stats()` shows it: `small_decided` stays at 0 and `lo` and `hi` stay NULL.
+- One condition, one dataset and 500 rows were measured in the benchmark. Sentiment is easy for both models; a harder condition would
   leave the small model fewer rows.
 - The cache knows a model by its name. After a model is updated under the same name, clear the cache.
 

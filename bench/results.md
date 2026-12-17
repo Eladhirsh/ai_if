@@ -71,6 +71,26 @@ Precision, recall and F1 treat "positive" as the class and the large model's ans
 - The cache works. A second run of every query in the same session made 0 model calls and changed 0 answers. Reading
   the answers back from the file in a new session is covered by `test/sql/ai_if_cache_file.test`.
 
+## A condition the small model gets backwards
+
+The cascade only helps where the small model can be trusted, and it checks that for each condition. This was run by
+hand in the shell on December 17, 2026, with the same machine, models, Ollama and 500 reviews, starting from an empty
+cache, for the condition `'The review is negative'`:
+
+| | Value |
+|---|---|
+| Small calls | 64 |
+| Large calls | 500 |
+| Rows the small model decided alone | 0 |
+| Cutoffs `lo` and `hi` | none |
+| Same answer as the large model alone | 500 of 500 |
+| Correct by label | 470 of 500 (94.0%), the same as the large model alone |
+
+On the 64 calibrating rows the small model answered backwards. Of the 26 reviews the large model called not negative,
+it gave 25 a probability of yes of 0.5 or more. Of the 38 it called negative, it gave 31 a probability under 0.5. So
+no cutoff reached the target on either side, and the cascade sent every row to the large model. It lost no accuracy,
+and cost 64 small-model calls more than the large model alone.
+
 ## A cheap filter next to ai_if
 
 `ai_if` runs after the other parts of a `WHERE` clause, so the model only sees rows that pass the cheap tests. The
