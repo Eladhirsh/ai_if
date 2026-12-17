@@ -4,6 +4,9 @@
     mkdir -p data && ./build/release/duckdb < scripts/make_sample.sql
     python bench/run_bench.py
 
+`--condition 'The review is negative'` asks about another condition. The labels say only whether a review is positive,
+so for any other condition there is no score by label.
+
 Prints tables in Markdown, and writes every run to bench/results.json. Each run starts with an empty cache and with both
 models unloaded and loaded again, because Ollama answers faster when it has just seen the same prompt. Loading is not
 part of the measured time. A full benchmark takes about 15 minutes on an M4 Pro.
