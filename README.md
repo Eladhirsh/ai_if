@@ -209,7 +209,7 @@ The `small` and `cascade` plans also made 500 small-model calls each.
 
 ## Demo
 
-[demo/demo.sql](demo/demo.sql) is the script from the recording. It needs Ollama and the sample:
+[demo/demo.sql](demo/demo.sql) shows the extension at work in a few queries. It needs Ollama and the sample:
 
 ```bash
 mkdir -p data && ./build/release/duckdb < scripts/make_sample.sql
