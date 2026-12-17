@@ -13,6 +13,13 @@ SET ai_if_backend = 'mock';
 statement ok
 SET ai_if_calibration_rows = 20;
 
+# The plain share of agreement at a target of 0.95, so that 20 rows are enough to learn the cutoffs
+statement ok
+SET ai_if_target = 0.95;
+
+statement ok
+SET ai_if_confidence = 0.5;
+
 # 30 rows that teach the cutoffs 0.1 and 0.9, then one that the two models disagree on
 statement ok
 CREATE TABLE reviews AS

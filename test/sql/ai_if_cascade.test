@@ -10,6 +10,14 @@ SET ai_if_cache = false;
 statement ok
 SET ai_if_backend = 'mock';
 
+# Most cases here check how the cutoffs are chosen from the plain share of agreement, at a target of 0.95. The
+# confidence bound has cases of its own further down.
+statement ok
+SET ai_if_target = 0.95;
+
+statement ok
+SET ai_if_confidence = 0.5;
+
 # The large model decides the first rows, whatever the small one says. Text that the small model cannot judge goes to
 # the large one, and if that cannot judge it either there is no answer.
 query II
@@ -93,7 +101,7 @@ SELECT lo, hi FROM ai_if_stats() WHERE condition = 'wrong_yes';
 0.1	0.9
 
 statement ok
-RESET ai_if_target;
+SET ai_if_target = 0.95;
 
 # With a confidence above 0.5, a side is trusted only if a one-sided Wilson lower bound on its share of agreement still
 # meets the target. With no mistakes the bound is n / (n + z^2), and z is about 1.645 at 0.95, so at a target of 0.95 a
@@ -142,9 +150,6 @@ query II
 SELECT lo, hi FROM ai_if_stats() WHERE condition = 'bound_51_plain';
 ----
 0.1	0.9
-
-statement ok
-RESET ai_if_confidence;
 
 # After the first 20 rows the cutoffs are 0.1 and 0.9. At a cutoff or beyond it the small model decides alone, even where
 # the large one would disagree. Everything else goes to the large model.
