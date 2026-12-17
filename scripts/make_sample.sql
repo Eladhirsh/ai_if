@@ -3,7 +3,8 @@
 --   mkdir -p data && ./build/release/duckdb < scripts/make_sample.sql
 --
 -- The reviews come from the test split of https://huggingface.co/datasets/fancyzhx/amazon_polarity. Sorting by a hash
--- picks the same 500 every time, in an order that has nothing to do with the label.
+-- picks the same 500 every time with DuckDB 2.0.1, in an order that has nothing to do with the label. Another version of
+-- DuckDB may hash differently and pick other reviews, so the benchmark's numbers hold for this version's sample.
 
 -- A DuckDB built from source looks for extensions in its own build folder, so name the official source
 INSTALL httpfs FROM core;
