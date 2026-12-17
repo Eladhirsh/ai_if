@@ -57,7 +57,12 @@ GEN=ninja make
 make test
 ```
 
-The first build compiles all of DuckDB and takes a while. The tests use a mock backend and do not need Ollama.
+The first build compiles all of DuckDB and takes a while. The tests use a mock backend and do not need Ollama. The
+benchmark script has its own tests, which need the Python package `duckdb` 2.0.1:
+
+```bash
+python bench/test_run_bench.py
+```
 
 `./build/release/duckdb` is a DuckDB 2.0.1 shell with the extension already loaded:
 
@@ -84,6 +89,10 @@ con.execute("LOAD 'build/release/extension/ai_if/ai_if.duckdb_extension'")
 | `ai_if_stats()` | table | One row per condition seen in this session. See below. |
 | `ai_if_reset_stats()` | BOOLEAN | Sets the counters back to zero. |
 | `ai_if_clear_cache()` | BOOLEAN | Empties the decision cache, in memory and on disk. |
+
+Two more functions exist for the tests, so that they can check how `ai_if` talks to Ollama without running it:
+`ai_if_debug_p_yes(reply)` reads the probability of yes from an Ollama reply, and
+`ai_if_debug_request(model, text, condition)` shows the request `ai_if` would send.
 
 `ai_if_stats()` has these columns:
 
