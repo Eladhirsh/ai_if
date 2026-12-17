@@ -35,11 +35,14 @@ SMALL, LARGE = "qwen2.5:0.5b", "qwen2.5:7b"
 OLLAMA = "http://localhost:11434"
 PROMPT_VERSION = 1  # As in src/include/model_backend.hpp
 
+# The cascade with its defaults, and as it was before the confidence bound: a side was trusted when the plain share of
+# agreement met the target
+DEFAULT_PLAN = "cascade, bound (default)"
 PLANS = {
     "large": ("large", {}),
     "small": ("small", {}),
-    "cascade, target 0.95": ("cascade", {"ai_if_target": 0.95}),
-    "cascade, target 0.90": ("cascade", {"ai_if_target": 0.90}),
+    DEFAULT_PLAN: ("cascade", {"ai_if_target": 0.90, "ai_if_confidence": 0.95, "ai_if_calibration_rows": 100}),
+    "cascade, no bound": ("cascade", {"ai_if_target": 0.95, "ai_if_confidence": 0.5, "ai_if_calibration_rows": 64}),
 }
 
 

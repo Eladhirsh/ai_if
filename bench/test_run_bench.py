@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import duckdb
 import run_bench
 
 
@@ -72,11 +73,11 @@ class MockRuns(unittest.TestCase):
     texts += ["[small=0.95] [large=no]", "[small=0.5] [large=yes]"]
 
     def run_mode(self, mode, **settings):
+        # The plain share of agreement, since 12 rows a side are too few for the confidence bound
+        plain = {"ai_if_calibration_rows": 24, "ai_if_target": 0.95, "ai_if_confidence": 0.5}
         with tempfile.TemporaryDirectory() as folder:
             rows = [(1, "title", text) for text in self.texts]
-            return run_bench.run_once(
-                rows, mode, Path(folder), backend="mock", settings={"ai_if_calibration_rows": 24, **settings}
-            )
+            return run_bench.run_once(rows, mode, Path(folder), backend="mock", settings={**plain, **settings})
 
     def test_large_asks_about_every_row(self):
         run = self.run_mode("large")
@@ -98,6 +99,22 @@ class MockRuns(unittest.TestCase):
         self.assertEqual(run["rerun_calls"], 0)
         self.assertEqual(run["rerun_changed"], 0)
         self.assertFalse(run["slept"])
+
+
+class Plans(unittest.TestCase):
+    def test_the_default_plan_has_the_extension_defaults(self):
+        mode, settings = run_bench.PLANS[run_bench.DEFAULT_PLAN]
+        self.assertEqual(mode, "cascade")
+        self.assertEqual(set(settings), {"ai_if_target", "ai_if_confidence", "ai_if_calibration_rows"})
+        connection = duckdb.connect(config={"allow_unsigned_extensions": "true"})
+        connection.execute(f"LOAD '{run_bench.EXTENSION}'")
+        for name, value in settings.items():
+            self.assertEqual(connection.execute(f"SELECT current_setting('{name}')").fetchone()[0], value, name)
+
+    def test_the_plan_without_the_bound_has_the_old_defaults(self):
+        mode, settings = run_bench.PLANS["cascade, no bound"]
+        self.assertEqual(mode, "cascade")
+        self.assertEqual(settings, {"ai_if_target": 0.95, "ai_if_confidence": 0.5, "ai_if_calibration_rows": 64})
 
 
 class CacheKeys(unittest.TestCase):
