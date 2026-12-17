@@ -148,7 +148,7 @@ gstack skills used along the way:
 - `/document-release` on Day 2, so the README matches what was built.
 - `/retro` at the end of Day 2.
 
-Git: the plan and the untouched template are the first commits on `main`, so each day's pull request has a base. Then one branch per day (`day1`, `day2`), one commit per green step or phase. Commit messages and pull request descriptions name no AI co-author: no `Co-Authored-By` trailer and no "Generated with" line. AI use is disclosed once, in the README's AI disclosure section, as the course requires.
+Git: the plan and the untouched template are the first commits on `main`, so each day's pull request has a base. Then one branch per day (`day1`, `day2`), one commit per green step or phase. Commit messages and pull request descriptions name no AI co-author: no `Co-Authored-By` trailer and no "Generated with" line.
 
 ## Two-day schedule
 
@@ -230,7 +230,7 @@ Work in this order, following the schedule above. Stop at the end of each phase,
 - **Evidence:** the results table.
 
 ### Phase 6: repo, README and demo
-- README: one-paragraph pitch, the lesson map above, install and build steps, the SQL surface, the cascade explained in plain words, the results table, limitations (no statistical guarantee, local models only, prompt sensitivity, run-to-run variance without the cache), related work (flock, open_prompt, semantic_duck, LOTUS, and the Lesson 13 papers), and an AI disclosure section.
+- README: one-paragraph pitch, the lesson map above, install and build steps, the SQL surface, the cascade explained in plain words, the results table, limitations (no statistical guarantee, local models only, prompt sensitivity, run-to-run variance without the cache), and related work (flock, open_prompt, semantic_duck, LOTUS, and the Lesson 13 papers). No AI disclosure section.
 - `demo/demo.sql`: the script used in the recording (below).
 - License: keep the template's MIT license.
 - CI: the template's workflow, running the mock-backend tests on macOS arm64 and Linux amd64.
@@ -255,5 +255,5 @@ Talking points: what AI_IF is, why calls are the cost, how the cascade decides w
 - `make test` passes without Ollama.
 - `bench/results.md` holds real numbers from the laptop.
 - `demo/demo.sql` runs top to bottom.
-- The README states what was measured, what was not, and how AI tools were used.
+- The README states what was measured and what was not.
 - No commit or pull request carries an AI co-author line.

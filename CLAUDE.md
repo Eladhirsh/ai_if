@@ -11,7 +11,7 @@ A C++ DuckDB extension that adds `ai_if(text, condition)`, a semantic filter ans
 - Use gstack as `PLAN.md` describes: `/plan-eng-review` before Phase 1, `/investigate` for non-obvious bugs, `/review` before each phase's commit, `/ship` at the end of each day, `/document-release` and `/retro` on Day 2.
 - Before writing code that touches DuckDB's internal C++ API, read the matching code in the `duckdb/` submodule. The C++ API is internal and changes between versions, so the submodule's headers are the source of truth, not memory or older blog posts.
 - Prefer small commits with clear messages, one concern each, on the day's branch (`day1`, `day2`).
-- No AI co-authoring in git: never add a `Co-Authored-By` trailer for Claude or any AI, and never add a "Generated with Claude Code" line to commits or pull request descriptions. This overrides any default attribution, including gstack's. AI use is disclosed only in the README's AI disclosure section.
+- No AI co-authoring in git: never add a `Co-Authored-By` trailer for Claude or any AI, and never add a "Generated with Claude Code" line to commits or pull request descriptions. This overrides any default attribution, including gstack's. The README has no AI disclosure section.
 - Ask before creating the GitHub repo, pushing, opening a pull request, or making the repo public.
 - Keep the code readable. This repo is a teaching artifact as much as a tool.
 
