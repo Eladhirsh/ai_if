@@ -1,4 +1,4 @@
--- The demo from the recording, about two minutes plus the large model's wait.
+-- The demo from the recording. It takes about three minutes, most of it the large model's run.
 -- Run it from the root of the repository, with Ollama running and the sample made:
 --   ./build/release/duckdb < demo/demo.sql
 
