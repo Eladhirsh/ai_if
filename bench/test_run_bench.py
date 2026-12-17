@@ -77,12 +77,27 @@ class MockRuns(unittest.TestCase):
         self.assertEqual([i for i, alone in enumerate(run["small_decided"]) if alone], [24])
         self.assertTrue(run["answers"][24])
         self.assertEqual((run["lo"], run["hi"]), (0.1, 0.9))
+        self.assertEqual(run["calibration_rows"], 24)
+        self.assertGreaterEqual(run["model_seconds"], 0)
+        self.assertIn("power", run)
 
     def test_a_rerun_makes_no_calls(self):
         run = self.run_mode("cascade")
         self.assertEqual(run["rerun_calls"], 0)
         self.assertEqual(run["rerun_changed"], 0)
         self.assertFalse(run["slept"])
+
+
+class CacheKeys(unittest.TestCase):
+    def test_keys_that_do_not_match_the_extension_stop_the_benchmark(self):
+        with tempfile.TemporaryDirectory() as folder:
+            original = run_bench.model_key
+            run_bench.model_key = lambda *parts: "not a key"
+            try:
+                with self.assertRaises(RuntimeError):
+                    MockRuns.run_mode(MockRuns(), "cascade")
+            finally:
+                run_bench.model_key = original
 
 
 class FilterOrder(unittest.TestCase):

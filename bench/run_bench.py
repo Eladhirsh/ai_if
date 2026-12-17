@@ -138,11 +138,15 @@ def run_once(rows, mode, folder, backend="ollama", settings=None):
     # The small model decided a row alone if the large one left no answer for it in the cache file
     known = {json.loads(line)["key"] for line in cache.read_text().splitlines()}
     small_decided = [mode == "cascade" and model_key(backend, LARGE, row[2]) not in known for row in rows]
-    assert sum(small_decided) == counts["small_decided"], "the cache keys do not match the extension's"
+    if sum(small_decided) != counts["small_decided"]:
+        raise RuntimeError("the cache keys do not match the extension's")
 
     return {
         "seconds": seconds,
         "slept": slept(wall_seconds, seconds),
+        "power": power_source(subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout),
+        "model_seconds": counts["model_seconds"],
+        "calibration_rows": counts["calibration_rows"],
         "small_calls": counts["small_calls"],
         "large_calls": counts["large_calls"],
         "unreadable": counts["unreadable"],
