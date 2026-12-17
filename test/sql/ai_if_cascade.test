@@ -95,6 +95,57 @@ SELECT lo, hi FROM ai_if_stats() WHERE condition = 'wrong_yes';
 statement ok
 RESET ai_if_target;
 
+# With a confidence above 0.5, a side is trusted only if a one-sided Wilson lower bound on its share of agreement still
+# meets the target. With no mistakes the bound is n / (n + z^2), and z is about 1.645 at 0.95, so at a target of 0.95 a
+# side needs 52 rows: 51 / 53.71 is just under 0.95, and 52 / 54.71 is just over.
+statement ok
+CREATE TABLE bound_cases AS
+SELECT name, format('[small={}] [large={}]', p_small, large) AS content
+FROM (VALUES ('bound_51', 0.9, 'yes', 51), ('bound_51', 0.1, 'no', 51),
+             ('bound_52', 0.9, 'yes', 52), ('bound_52', 0.1, 'no', 52)) pairs(name, p_small, large, copies),
+     range(copies);
+
+statement ok
+SET ai_if_confidence = 0.95;
+
+foreach name,size bound_51,102 bound_52,104
+
+statement ok
+SET ai_if_calibration_rows = {size};
+
+statement ok
+SELECT count(ai_if(content, '{name}')) FROM bound_cases WHERE name = '{name}';
+
+endloop
+
+query II
+SELECT lo, hi FROM ai_if_stats() WHERE condition = 'bound_51';
+----
+NULL	NULL
+
+query II
+SELECT lo, hi FROM ai_if_stats() WHERE condition = 'bound_52';
+----
+0.1	0.9
+
+# Without the bound, 51 rows on a side are plenty
+statement ok
+SET ai_if_confidence = 0.5;
+
+statement ok
+SET ai_if_calibration_rows = 102;
+
+statement ok
+SELECT count(ai_if(content, 'bound_51_plain')) FROM bound_cases WHERE name = 'bound_51';
+
+query II
+SELECT lo, hi FROM ai_if_stats() WHERE condition = 'bound_51_plain';
+----
+0.1	0.9
+
+statement ok
+RESET ai_if_confidence;
+
 # After the first 20 rows the cutoffs are 0.1 and 0.9. At a cutoff or beyond it the small model decides alone, even where
 # the large one would disagree. Everything else goes to the large model.
 statement ok
