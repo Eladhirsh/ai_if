@@ -7,7 +7,7 @@ These numbers come from one run of `bench/run_bench.py` on December 17, 2026. Th
 
 | | |
 |---|---|
-| Machine | Apple M4 Pro, macOS 27.2.1, plugged in, awake for every run |
+| Machine | Apple M4 Pro, macOS 27.2.1, plugged in when the run started, awake for every run |
 | Ollama | 0.40.16 |
 | Small model | `qwen2.5:0.5b` (digest a8b0c5157701) |
 | Large model | `qwen2.5:7b` (digest 845dbda0ea48) |
@@ -17,7 +17,10 @@ These numbers come from one run of `bench/run_bench.py` on December 17, 2026. Th
 
 Every plan ran three times. Before each run the script cleared the cache and unloaded both models, then loaded them
 again with one call each that was not timed. Ollama answers faster when it has just seen the same prompt, so without the
-unloading a later run would look faster than it is. The models answer with temperature 0 and one token.
+unloading a later run would look faster than it is.
+
+Each model call asks for one token. The answer is yes when the probability of yes on that token, read from its log
+probabilities, is at least 0.5. So the answer does not depend on which token the model happens to generate.
 
 ## Calls and time
 
@@ -30,7 +33,7 @@ unloading a later run would look faster than it is. The models answer with tempe
 
 At the default target of 0.95, the cascade asked the large model about 83 of the 500 rows: the 64 rows that calibrate,
 and 19 rows that the small model could not settle. It ran 4.1 times faster than `large`. Most of the remaining time is the
-large model's 83 calls; the small model's 500 calls take about 12.5 seconds.
+large model's 83 calls. The `small` plan's 500 calls took 12.5 seconds.
 
 ## Agreement with the large model
 
@@ -56,17 +59,17 @@ Precision, recall and F1 treat "positive" as the class and the large model's ans
   to 72 that it called negative. The cascade learned this: it trusts a yes only when the small model's probability of
   yes is at least 0.896, and a no only when it is at most 0.935.
 - Those two cutoffs overlap. A probability between 0.896 and 0.935 is trusted as both yes and no, so the cascade asks
-  the large model about it. With the cutoffs that wide apart, most of the cascade's errors are false noes: 18 of its 22
-  disagreements are positive reviews that the small model scored below 0.935.
+  the large model about it. Most of the cascade's errors are false noes: 18 of its 22 disagreements are reviews that the
+  large model called positive and the small model scored below 0.896.
 - A lower target cost more here, not less. At 0.90 the cutoffs moved to 0.892 and 0.941, the overlap grew, and the
   large model got 91 calls instead of 83. Agreement went up slightly, to 96.2%. This follows from sending overlapping
   rows to the large model, and it may not happen with a small model that is better calibrated.
 - Answers did not change between runs. All three rounds of every plan gave the same 500 answers, and the cascade
-  learned the same cutoffs each time. The models answer with temperature 0 and the same rows calibrate each time, so
-  this is expected on one machine. Lesson 13 warns that run-to-run variance appears with sampling,
-  other hardware and other Ollama versions; this benchmark did not test those.
-- The cache works. A second run of every query, with the cache file from the first, made 0 model calls and changed 0
-  answers.
+  learned the same cutoffs each time. The answers come from probabilities, not sampled text, and the same rows calibrate
+  each time, so this is expected on one machine. Lesson 13 warns that answers can vary from run to run; other hardware
+  and other Ollama versions could change the probabilities, and this benchmark did not test that.
+- The cache works. A second run of every query in the same session made 0 model calls and changed 0 answers. Reading
+  the answers back from the file in a new session is covered by `test/sql/ai_if_cache_file.test`.
 
 ## A cheap filter next to ai_if
 
@@ -84,10 +87,14 @@ The second filter lists `ai_if` first, and DuckDB still runs the cheap test befo
 
 - One condition, one dataset and 500 rows. Sentiment is an easy task for both models; a harder condition would give the
   small model fewer rows to decide alone.
-- One machine, plugged in and awake. The script refuses to run on battery unless told to, and leaves out the time of any
+- One machine, plugged in and awake. This run checked the power source once, at the start; the script now saves it
+  for every run. The script refuses to run on battery unless told to, and leaves out the time of any
   run during which the machine slept. A run on December 16 was thrown away because the laptop's lid was closed during
   it.
 - The times leave out loading the models.
+- This run's `results.json` does not hold the number of calibrating rows or the small model's probabilities. The 64
+  follows from the default `ai_if_calibration_rows` and matches the calls: none of the first 64 rows was decided by the
+  small model alone, and 83 is 64 plus 19. The script now saves the calibrating rows and the model time of every run.
 - The labels come from star ratings: 1 and 2 stars are negative, 4 and 5 positive.
 
 ## How to run it again
