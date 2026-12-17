@@ -234,14 +234,6 @@ model's run, while Ollama still has recent prompts in memory. The benchmark unlo
 
 None of the results above come from these papers or systems; every number was measured in this repository.
 
-## AI disclosure
-
-This project was built with Claude Code, using Claude Opus 5.5 and the gstack skills. The author wrote the plan in
-[PLAN.md](PLAN.md) and the project rules in [CLAUDE.md](CLAUDE.md), and reviewed and approved each phase before the
-next one started. Claude wrote the code, the tests, the benchmark and the documentation under those rules, test first,
-and ran the benchmark on the author's laptop. Reviews of each phase were done by separate Claude agents. Commits carry
-no AI co-author line, by the author's choice; this section is where AI use is disclosed.
-
 ## License
 
 MIT, as in the DuckDB extension template. See [LICENSE](LICENSE).
