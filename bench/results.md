@@ -66,7 +66,7 @@ Precision, recall and F1 treat "positive" as the class and the large model's ans
   rows to the large model, and it may not happen with a small model that is better calibrated.
 - Answers did not change between runs. All three rounds of every plan gave the same 500 answers, and the cascade
   learned the same cutoffs each time. The answers come from probabilities, not sampled text, and the same rows calibrate
-  each time, so this is expected on one machine. Lesson 13 warns that answers can vary from run to run; other hardware
+  each time, so this is expected on one machine. Answers from language models can vary from run to run; other hardware
   and other Ollama versions could change the probabilities, and this benchmark did not test that.
 - The cache works. A second run of every query in the same session made 0 model calls and changed 0 answers. Reading
   the answers back from the file in a new session is covered by `test/sql/ai_if_cache_file.test`.

@@ -17,12 +17,11 @@ answer is remembered, so running a query again costs nothing and returns the sam
 made 83 calls to the large model instead of 500, ran 4.1 times faster, and agreed with the large model on 95.6% of the
 rows.
 
-This is a project for COMS W4111, Lesson 13, units 7 to 9: semantic operators, optimizing semantic queries, and
-run-to-run variance. The design is in [PLAN.md](PLAN.md), and the benchmark in [bench/results.md](bench/results.md).
+The design is in [PLAN.md](PLAN.md), and the benchmark in [bench/results.md](bench/results.md).
 
-## Where this sits in the lesson
+## The ideas it puts to work
 
-| Lesson 13 idea | What the extension does |
+| Idea | What the extension does |
 |---|---|
 | Model calls are the cost unit | Counts every call, per model, and reports them in `ai_if_stats()` |
 | Run cheap SQL conditions before the model | Marks `ai_if` so that DuckDB runs it after the other filters, and counts the calls to show it |
@@ -216,7 +215,7 @@ model's run, while Ollama still has recent prompts in memory. The benchmark unlo
 ## Limitations
 
 - No statistical guarantee. The cutoffs are learned from 64 rows, so the target is a goal, not a promise. In the
-  benchmark the rows the small model decided alone fell short of it, at 94.7% against 95%. Systems in the lesson
+  benchmark the rows the small model decided alone fell short of it, at 94.7% against 95%. Published cascades
   bound this risk with confidence intervals; `ai_if` does not.
 - A query with fewer than 64 new rows never finishes calibrating, so it costs a little more than the large model alone.
 - Local models only. There are no cloud models and no API keys, and the defaults were chosen to fit a laptop.
