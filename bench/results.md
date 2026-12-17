@@ -1,13 +1,14 @@
 # Benchmark results
 
-These numbers come from one run of `bench/run_bench.py` on December 17, 2026. The raw answers and counts are in
-`bench/results.json`, next to this file.
+These numbers come from one run of `bench/run_bench.py` on December 17, 2026, except in the sections on choosing the
+defaults and on a condition the small model gets backwards, which say where theirs come from. The raw answers and counts
+of the benchmark are in `bench/results.json`, next to this file.
 
 ## Setup
 
 | | |
 |---|---|
-| Machine | Apple M4 Pro, macOS 27.2.1, plugged in when the run started, awake for every run |
+| Machine | Apple M4 Pro, macOS 27.2.1, plugged in and awake for every run |
 | Ollama | 0.40.16 |
 | Small model | `qwen2.5:0.5b` (digest a8b0c5157701) |
 | Large model | `qwen2.5:7b` (digest 845dbda0ea48) |
@@ -24,16 +25,20 @@ probabilities, is at least 0.5. So the answer does not depend on which token the
 
 ## Calls and time
 
+Two cascades ran. The first has the extension's defaults: a side of the cutoffs is trusted only when a 95% lower
+confidence bound on its agreement with the large model reaches 0.90. The second is the cascade as it was before the
+bound: the plain share of agreement had to reach 0.95, on 64 calibration rows.
+
 | Plan | Small calls | Large calls | Seconds, median (range) | Correct by label |
 |---|---|---|---|---|
-| `large` | 0 | 500 | 141.6 (140.8 to 145.2) | 470 of 500 (94.0%) |
-| `small` | 500 | 0 | 12.5 (12.5 to 12.7) | 440 of 500 (88.0%) |
-| `cascade`, target 0.95 | 500 | 83 | 34.8 (34.8 to 35.1) | 458 of 500 (91.6%) |
-| `cascade`, target 0.90 | 500 | 91 | 36.9 (36.8 to 37.1) | 459 of 500 (91.8%) |
+| `large` | 0 | 500 | 147.8 (141.1 to 149.8) | 470 of 500 (94.0%) |
+| `small` | 500 | 0 | 12.6 (12.6 to 12.7) | 440 of 500 (88.0%) |
+| `cascade`, the defaults | 500 | 100 | 39.9 (39.3 to 41.1) | 462 of 500 (92.4%) |
+| `cascade` without the bound | 500 | 83 | 35.3 (35.2 to 36.9) | 458 of 500 (91.6%) |
 
-At the default target of 0.95, the cascade asked the large model about 83 of the 500 rows: the 64 rows that calibrate,
-and 19 rows that the small model could not settle. It ran 4.1 times faster than `large`. Most of the remaining time is the
-large model's 83 calls. The `small` plan's 500 calls took 12.5 seconds.
+With the defaults, the cascade asked the large model only about the 100 rows that calibrate. It ran 3.7 times faster
+than `large`, and most of its time is those 100 calls. Without the bound it asked about 83 rows: 64 that calibrate, and
+19 that the small model could not settle.
 
 ## Agreement with the large model
 
@@ -43,53 +48,77 @@ The labels measure something else: the large model itself disagrees with 30 of t
 | Plan | Rows | Same answer as `large` | Precision | Recall | F1 |
 |---|---|---|---|---|---|
 | `small`, all rows | 500 | 428 of 500 (85.6%) | 0.751 | 1.000 | 0.858 |
-| `cascade` 0.95, all rows | 500 | 478 of 500 (95.6%) | 0.980 | 0.917 | 0.948 |
-| `cascade` 0.95, rows the small model decided alone | 417 | 395 of 417 (94.7%) | 0.976 | 0.899 | 0.936 |
-| `cascade` 0.90, all rows | 500 | 481 of 500 (96.2%) | 0.985 | 0.926 | 0.955 |
-| `cascade` 0.90, rows the small model decided alone | 409 | 390 of 409 (95.4%) | 0.981 | 0.907 | 0.943 |
+| `cascade`, the defaults, all rows | 500 | 474 of 500 (94.8%) | 0.957 | 0.922 | 0.939 |
+| `cascade`, the defaults, rows the small model decided alone | 400 | 374 of 400 (93.5%) | 0.944 | 0.900 | 0.922 |
+| `cascade` without the bound, all rows | 500 | 478 of 500 (95.6%) | 0.980 | 0.917 | 0.948 |
+| `cascade` without the bound, rows the small model decided alone | 417 | 395 of 417 (94.7%) | 0.976 | 0.899 | 0.936 |
 
 Precision, recall and F1 treat "positive" as the class and the large model's answer as the truth.
 
 ## What the numbers show
 
-- The target is a goal, not a guarantee. At 0.95 the rows the small model decided alone agreed with the large model
-  94.7% of the time, a little under the target. All 22 disagreements are among those rows, because the other 83 rows
-  got the large model's own answer. The cutoffs are learned from 64 rows, so they carry sampling error.
+- With the bound, the target was met. The rows the small model decided alone agreed with the large model 93.5% of the
+  time, against a target of 90%. Without the bound they agreed 94.7% of the time, against a target of 95%, which they
+  missed. All disagreements are among those rows, because the calibrating rows got the large model's own answer.
+- The defaults cost a little more and agree a little less. They made 17 more calls to the large model and took 4.6
+  more seconds, and agreed with the large model on 474 rows instead of 478. That is the price of a lower target that
+  holds, against a higher one that did not.
 - The small model says yes too often. Alone, it said yes to all 217 reviews that the large model called positive, and
-  to 72 that it called negative. The cascade learned this: it trusts a yes only when the small model's probability of
-  yes is at least 0.896, and a no only when it is at most 0.935.
-- Those two cutoffs overlap. A probability between 0.896 and 0.935 is trusted as both yes and no, so the cascade asks
-  the large model about it. Most of the cascade's errors are false noes: 18 of its 22 disagreements are reviews that the
-  large model called positive and the small model scored below 0.896.
-- A lower target cost more here, not less. At 0.90 the cutoffs moved to 0.892 and 0.941, the overlap grew, and the
-  large model got 91 calls instead of 83. Agreement went up slightly, to 96.2%. This follows from sending overlapping
-  rows to the large model, and it may not happen with a small model that is better calibrated.
-- Answers did not change between runs. All three rounds of every plan gave the same 500 answers, and the cascade
+  to 72 that it called negative. With the defaults the two cutoffs met at 0.894: the small model's yes was trusted at
+  that probability of yes or above, and its no at or below it. Only a row at exactly 0.894 would go to the large model,
+  so the small model decided every row after the first 100. Of its 26 disagreements, 17 were reviews the large model
+  called positive and 9 were reviews it called negative.
+- Without the bound the cutoffs were 0.935 for no and 0.896 for yes. They overlap, so a probability between them goes
+  to the large model. 18 of that cascade's 22 disagreements are reviews that the large model called positive.
+- Answers did not change between runs. All three rounds of every plan gave the same 500 answers, and each cascade
   learned the same cutoffs each time. The answers come from probabilities, not sampled text, and the same rows calibrate
   each time, so this is expected on one machine. Answers from language models can vary from run to run; other hardware
   and other Ollama versions could change the probabilities, and this benchmark did not test that.
 - The cache works. A second run of every query in the same session made 0 model calls and changed 0 answers. Reading
   the answers back from the file in a new session is covered by `test/sql/ai_if_cache_file.test`.
 
+## Choosing the defaults
+
+Before the defaults were chosen, five settings ran once each on the same 500 reviews, machine and models, plugged in,
+with an empty cache and both models unloaded first. They come from a short script that calls `run_once` from
+`bench/run_bench.py`, not from the benchmark itself, so each has one run rather than three.
+
+| Target | Confidence | Calibration rows | Large calls | Decided by the small model alone | Same answer as `large` on those | Seconds |
+|---|---|---|---|---|---|---|
+| 0.95 | 0.5, no bound | 64 | 83 | 417 | 395 of 417 (94.7%) | 34.9 |
+| 0.95 | 0.95 | 64 | 500 | 0 | - | 143.0 |
+| 0.95 | 0.95 | 150 | 349 | 151 | 151 of 151 (100%) | 110.0 |
+| 0.90 | 0.95 | 150 | 150 | 350 | 327 of 350 (93.4%) | 52.8 |
+| 0.90 | 0.95 | 100 | 100 | 400 | 374 of 400 (93.5%) | 40.2 |
+
+At a target of 0.95, the bound needs many calibration rows. With 64, neither side could be trusted, so every row went
+to the large model. With 150, only the small model's confident no was trusted. A target of 0.90 with 100 calibration
+rows met its target and cost the fewest calls of the settings that did, so it became the default. With no disagreement
+at all, the bound lets a side be trusted from about 25 rows at a target of 0.90 and 52 at 0.95.
+
+The bound is the lower end of a one-sided Wilson score interval. It treats the calibration rows as a random sample, but
+they are the first rows the query reads, and the cascade tries many cutoffs and keeps the best one. So it is a strong
+check, not an exact guarantee.
+
 ## A condition the small model gets backwards
 
-The cascade only helps where the small model can be trusted, and it checks that for each condition. This was run by
-hand in the shell on December 17, 2026, with the same machine, models, Ollama and 500 reviews, starting from an empty
-cache, for the condition `'The review is negative'`:
+The cascade only helps where the small model can be trusted, and it checks that for each condition. This ran on
+December 17, 2026, with the extension's defaults and the same machine, models, Ollama and 500 reviews, starting from an
+empty cache, for the condition `'The review is negative'`:
 
 | | Value |
 |---|---|
-| Small calls | 64 |
+| Small calls | 100 |
 | Large calls | 500 |
 | Rows the small model decided alone | 0 |
 | Cutoffs `lo` and `hi` | none |
-| Same answer as the large model alone | 500 of 500 |
 | Correct by label | 470 of 500 (94.0%), the same as the large model alone |
 
-On the 64 calibrating rows the small model answered backwards. Of the 26 reviews the large model called not negative,
-it gave 25 a probability of yes of 0.5 or more. Of the 38 it called negative, it gave 31 a probability under 0.5. So
-no cutoff reached the target on either side, and the cascade sent every row to the large model. It lost no accuracy,
-and cost 64 small-model calls more than the large model alone.
+An earlier run, without the bound and with 64 calibrating rows, showed why. On those rows the small model answered
+backwards. Of the 26 reviews the large model called not negative, it gave 25 a probability of yes of 0.5 or more. Of the
+38 it called negative, it gave 31 a probability under 0.5. So no cutoff reached the target on either side. In both runs the cascade sent
+every row to the large model. It lost no accuracy, and with the defaults it cost 100 small-model calls more than the
+large model alone.
 
 ## A cheap filter next to ai_if
 
@@ -107,14 +136,11 @@ The second filter lists `ai_if` first, and DuckDB still runs the cheap test befo
 
 - One condition, one dataset and 500 rows. Sentiment is an easy task for both models; a harder condition would give the
   small model fewer rows to decide alone.
-- One machine, plugged in and awake. This run checked the power source once, at the start; the script now saves it
-  for every run. The script refuses to run on battery unless told to, and leaves out the time of any
-  run during which the machine slept. A run on December 16 was thrown away because the laptop's lid was closed during
-  it.
+- One machine, plugged in and awake. The script saves the power source with every run, refuses to run on battery
+  unless told to, and leaves out the time of any run during which the machine slept. A run on December 16 was thrown
+  away because the laptop's lid was closed during it.
 - The times leave out loading the models.
-- This run's `results.json` does not hold the number of calibrating rows or the small model's probabilities. The 64
-  follows from the default `ai_if_calibration_rows` and matches the calls: none of the first 64 rows was decided by the
-  small model alone, and 83 is 64 plus 19. The script now saves the calibrating rows and the model time of every run.
+- `results.json` does not hold the small model's probabilities, only its answers.
 - The labels come from star ratings: 1 and 2 stars are negative, 4 and 5 positive.
 
 ## How to run it again
