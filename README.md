@@ -188,6 +188,10 @@ The `small` and `cascade` plans also made 500 small-model calls each.
 
 - At the default target, the small model answered 417 rows alone. On those it agreed with the large model 94.7% of the
   time, a little under the 95% it aimed for.
+- Measured against the large model's answers, the cascade at the default target had a precision of 0.980 and a recall
+  of 0.917. It almost never kept a review the large model would drop, but it dropped 18 of the 217 reviews the large
+  model kept. The small model alone had a recall of 1.000 and a precision of 0.751: it kept every one of them, plus 72
+  more.
 - A lower target cost more here, not less. At 0.90 the cutoffs overlapped more, so more rows went to the large model.
 - All three runs of every plan gave the same answers, and a rerun from the cache made no calls.
 - With `length(content) < 400` next to `ai_if`, only the 256 reviews that passed it reached a model, whichever came
