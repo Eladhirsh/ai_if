@@ -87,10 +87,11 @@ void AiIfSettings::Register(ExtensionLoader &loader) {
 	config.AddExtensionOption("ai_if_large_model", "The reference model", LogicalType::VARCHAR, Value("qwen2.5:7b"));
 	config.AddExtensionOption("ai_if_target", "How often the small model must agree with the large one to be trusted",
 	                          LogicalType::DOUBLE, Value::DOUBLE(0.95), CheckTarget);
-	config.AddExtensionOption("ai_if_confidence",
-	                          "How sure the cascade must be that the small model meets the target. 0.5 trusts the plain "
-	                          "share of agreement.",
-	                          LogicalType::DOUBLE, Value::DOUBLE(0.5), CheckConfidence);
+	config.AddExtensionOption(
+	    "ai_if_confidence",
+	    "How sure the cascade must be that the small model meets the target. 0.5 trusts the plain "
+	    "share of agreement.",
+	    LogicalType::DOUBLE, Value::DOUBLE(0.5), CheckConfidence);
 	config.AddExtensionOption("ai_if_calibration_rows",
 	                          "How many rows both models answer before the small one can be trusted",
 	                          LogicalType::BIGINT, Value::BIGINT(64), CheckCalibrationRows);
