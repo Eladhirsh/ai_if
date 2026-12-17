@@ -57,8 +57,9 @@ Settings, registered as extension options and changed with `SET`:
 | `ai_if_mode` | `'cascade'` | `'small'`, `'large'` or `'cascade'` |
 | `ai_if_small_model` | `'qwen2.5:0.5b'` | Cheap model |
 | `ai_if_large_model` | `'qwen2.5:7b'` | Reference model |
-| `ai_if_target` | `0.95` | Required agreement with the large model, on the rows the small model is trusted to answer |
-| `ai_if_calibration_rows` | `64` | Rows labeled by both models before thresholds are fixed |
+| `ai_if_target` | `0.9` | Required agreement with the large model, on the rows the small model is trusted to answer |
+| `ai_if_confidence` | `0.95` | How sure the cascade must be that a side meets the target. 0.5 uses the plain share of agreement. |
+| `ai_if_calibration_rows` | `100` | Rows labeled by both models before thresholds are fixed |
 | `ai_if_cache` | `true` | Use the decision cache |
 | `ai_if_cache_path` | `'.ai_if_cache.jsonl'` | Where decisions persist between sessions |
 
@@ -83,14 +84,15 @@ For each condition in a query, keep one shared state object, protected by a mute
 **Phase A, calibration.** Until `ai_if_calibration_rows` rows have been labeled, every row without a remembered answer goes to both models. The large model's answer is the row's answer, so these rows are never wrong relative to the reference. Store `(p_small, large_answer)` for each. A row that either model could not judge is not stored. After as many of those as `ai_if_calibration_rows`, calibration ends with the pairs there are, so a small model that never says yes or no is given up. With several threads, a few rows that are under way when the last one arrives also go to both models.
 
 **Phase B, fixing the thresholds.** Sort the calibration pairs by `p_small`.
-- `hi` is the smallest cutoff such that, among calibration rows with `p_small >= hi`, the large model said yes at least `ai_if_target` of the time, with at least 10 such rows.
-- `lo` is the largest cutoff such that, among rows with `p_small <= lo`, the large model said no at least `ai_if_target` of the time, with at least 10 such rows.
+- `hi` is the smallest cutoff such that, among calibration rows with `p_small >= hi`, the lower confidence bound on the share where the large model said yes is at least `ai_if_target`, with at least 10 such rows.
+- `lo` is the largest cutoff such that, among rows with `p_small <= lo`, the lower confidence bound on the share where the large model said no is at least `ai_if_target`, with at least 10 such rows.
+- The bound is the lower end of a one-sided Wilson score interval at `ai_if_confidence`. At 0.5 it is the plain share.
 - If a side lacks support, that side never trusts the small model.
 - If `hi <= lo`, the two sides overlap. Rows with `p_small` from `hi` to `lo` go to the large model.
 
 **Phase C, routing.** If neither side has a cutoff, every later row goes straight to the large model. Otherwise ask the small model first. If `p_small >= hi`, answer yes. If `p_small <= lo`, answer no. Otherwise, or when both hold, ask the large model.
 
-**Honest limitation, to state in the README.** Phase B gives no statistical guarantee. A cutoff that hits 95% on 64 rows can miss it on the rest. The lesson's systems (SUPG, BARGAIN, OptiSQ's certificates) bound that risk. Stretch goal: replace the point estimate with a Wilson or Clopper-Pearson lower bound at 95% confidence, so a cutoff is accepted only when the bound clears the target. This needs at least 150 calibration rows: at target 0.95, one side needs 59 rows in perfect agreement (Clopper-Pearson, one-sided) or 52 (Wilson), and a balanced sample of 64 has about 32 per side.
+**The confidence bound, and its limit, to state in the README.** Phase B first used the plain share of agreement, and the benchmark showed why that is not enough: the rows the small model decided alone agreed with the large model 94.7% of the time, under the 95% target. The stretch goal of a Wilson lower bound at 95% confidence is now in place, and on by default. At target 0.95 a side needs 52 rows in perfect agreement, more than a balanced sample of 64 gives, so the defaults are a target of 0.90 and 100 calibration rows, where a side needs 25. Measured, that met its target at 93.5%. The bound is still not a guarantee: the calibration rows are the first rows the query reads, not a random sample, and picking the best of many cutoffs makes it a little optimistic. The lesson's systems (SUPG, BARGAIN, OptiSQ's certificates) handle both.
 
 What a query learns also belongs to its settings. If another connection changes a global setting while the query runs, the rest of the query calibrates again.
 
@@ -98,7 +100,7 @@ What a query learns also belongs to its settings. If another connection changes 
 
 - Two kinds of entry, both keyed by SHA-256 over length-prefixed parts:
   - model answer: backend, model, `PROMPT_VERSION`, condition, text. Value: `p_yes`, or null for an unreadable answer. The answer follows from it.
-  - final cascade answer: backend, both models, target, calibration rows, `PROMPT_VERSION`, condition, text. Value: `p_yes` of 1 or 0, or null if there was no answer.
+  - final cascade answer: backend, both models, target, confidence, calibration rows, `PROMPT_VERSION`, condition, text. Value: `p_yes` of 1 or 0, or null if there was no answer.
 - The backend is in the key so mock answers can never be served as real ones. Each test uses its own temporary cache path.
 - The final cascade answer is cached because cutoffs are learned per query. Without it, the same row could get a different answer under another filter or thread order.
 - In memory: a hash map behind a mutex, shared by all connections to the database. On disk: an append-only JSONL file at `ai_if_cache_path`, loaded on first use. Each answer is written as soon as it arrives, so an interrupted query keeps what it paid for.
@@ -221,7 +223,7 @@ Work in this order, following the schedule above. Stop at the end of each phase,
 - `bench/run_bench.py` using the Python package `duckdb==2.0.1`, matching the submodule, loading the built extension with `allow_unsigned_extensions`. Before each run, clear the cache and unload both models (`ollama stop`). Ollama keeps recent prompts in memory, and a cascade run right after a `large` run took 18.5 s instead of 34.1 s. Runs:
   1. `large` only: the reference plan
   2. `small` only
-  3. `cascade` at targets 0.90 and 0.95
+  3. `cascade` with its defaults, and without the bound as it was first built (target 0.95, plain share, 64 calibration rows)
   4. Ordering check: `length(content) < 400 AND ai_if(...)`, comparing model calls with the row count that passes the length filter, plus a filter over two columns with `ai_if` written first
   5. Rerun with the cache on: zero calls, same rows
   6. Variance check: the `large` run three times with the cache off, counting rows whose answer changed (unit 9)
@@ -230,7 +232,7 @@ Work in this order, following the schedule above. Stop at the end of each phase,
 - **Evidence:** the results table.
 
 ### Phase 6: repo, README and demo
-- README: one-paragraph pitch, the map of ideas above, install and build steps, the SQL surface, the cascade explained in plain words, the results table, limitations (no statistical guarantee, local models only, prompt sensitivity, run-to-run variance without the cache), and related work (flock, open_prompt, semantic_duck, LOTUS). The README does not mention or credit the course or its lessons. No AI disclosure section.
+- README: one-paragraph pitch, the map of ideas above, install and build steps, the SQL surface, the cascade explained in plain words, the results table, limitations (a confidence bound that is not an exact guarantee, local models only, prompt sensitivity, run-to-run variance without the cache), and related work (flock, open_prompt, semantic_duck, LOTUS). The README does not mention or credit the course or its lessons. No AI disclosure section.
 - `demo/demo.sql`: the script used in the recording (below).
 - License: keep the template's MIT license.
 - CI: the template's workflow, running the mock-backend tests on macOS arm64 and Linux amd64.
@@ -247,7 +249,7 @@ Run in the built shell, `./build/release/duckdb`, with `.timer on`:
 5. Run the cascade query again. Show zero new calls and the same answer from the cache.
 6. Add `length(content) < 400` and show that only the rows passing it were sent to the model.
 
-Talking points: what AI_IF is, why calls are the cost, how the cascade decides who answers, what the cache buys, and the limitation that the thresholds carry no guarantee yet.
+Talking points: what AI_IF is, why calls are the cost, how the cascade decides who answers, what the cache buys, and why the thresholds are checked with a confidence bound, which is not yet an exact guarantee.
 
 ## Done means
 
