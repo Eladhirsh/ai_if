@@ -44,7 +44,7 @@ Existing DuckDB extensions already call LLMs from SQL: flock (`llm_filter`), ope
 |---|---|---|
 | `ai_if(text, condition)` | scalar, BOOLEAN | The operator. Mode and models come from settings. |
 | `ai_if_prob(text, condition)` | scalar, DOUBLE | The small model's probability of yes. Useful for the demo and for debugging calibration. |
-| `ai_if_stats()` | table function | One row per condition seen in this session: rows that needed an answer, cache hits, small calls, large calls, unreadable answers, seconds spent in model calls. Phase 4 adds calibration rows and learned thresholds. |
+| `ai_if_stats()` | table function | One row per condition seen in this session: rows that needed an answer, cache hits, small calls, large calls, unreadable answers, calibration rows, rows the small model decided alone, the learned cutoffs `lo` and `hi`, seconds spent in model calls. |
 | `ai_if_reset_stats()` | scalar, BOOLEAN | Clears the counters. |
 | `ai_if_clear_cache()` | scalar, BOOLEAN | Empties the decision cache, in memory and on disk. |
 
@@ -80,7 +80,7 @@ How the function is declared to DuckDB:
 
 For each condition in a query, keep one shared state object, protected by a mutex, because DuckDB calls a scalar function from several threads at once, each with its own chunk of up to 2,048 rows. A `ClientContextState` registered on the connection fits well: it has query begin and end hooks for resetting per-query state.
 
-**Phase A, calibration.** Until `ai_if_calibration_rows` rows have been labeled, every row goes to both models. The large model's answer is the row's answer, so these rows are never wrong relative to the reference. Store `(p_small, large_answer)` for each.
+**Phase A, calibration.** Until `ai_if_calibration_rows` rows have been labeled, every row without a remembered answer goes to both models. The large model's answer is the row's answer, so these rows are never wrong relative to the reference. Store `(p_small, large_answer)` for each. A row that either model could not judge is not stored. After as many of those as `ai_if_calibration_rows`, calibration ends with the pairs there are, so a small model that never says yes or no is given up. With several threads, a few rows that are under way when the last one arrives also go to both models.
 
 **Phase B, fixing the thresholds.** Sort the calibration pairs by `p_small`.
 - `hi` is the smallest cutoff such that, among calibration rows with `p_small >= hi`, the large model said yes at least `ai_if_target` of the time, with at least 10 such rows.
@@ -88,15 +88,17 @@ For each condition in a query, keep one shared state object, protected by a mute
 - If a side lacks support, that side never trusts the small model.
 - If `hi <= lo`, the two sides overlap. Rows with `p_small` from `hi` to `lo` go to the large model.
 
-**Phase C, routing.** For every later row, ask the small model. If `p_small >= hi`, answer yes. If `p_small <= lo`, answer no. Otherwise, or when both hold, ask the large model.
+**Phase C, routing.** If neither side has a cutoff, every later row goes straight to the large model. Otherwise ask the small model first. If `p_small >= hi`, answer yes. If `p_small <= lo`, answer no. Otherwise, or when both hold, ask the large model.
 
 **Honest limitation, to state in the README.** Phase B gives no statistical guarantee. A cutoff that hits 95% on 64 rows can miss it on the rest. The lesson's systems (SUPG, BARGAIN, OptiSQ's certificates) bound that risk. Stretch goal: replace the point estimate with a Wilson or Clopper-Pearson lower bound at 95% confidence, so a cutoff is accepted only when the bound clears the target. This needs at least 150 calibration rows: at target 0.95, one side needs 59 rows in perfect agreement (Clopper-Pearson, one-sided) or 52 (Wilson), and a balanced sample of 64 has about 32 per side.
+
+What a query learns also belongs to its settings. If another connection changes a global setting while the query runs, the rest of the query calibrates again.
 
 ## The decision cache
 
 - Two kinds of entry, both keyed by SHA-256 over length-prefixed parts:
   - model answer: backend, model, `PROMPT_VERSION`, condition, text. Value: `p_yes`, or null for an unreadable answer. The answer follows from it.
-  - final cascade answer: backend, both models, target, calibration rows, `PROMPT_VERSION`, condition, text. Value: the answer.
+  - final cascade answer: backend, both models, target, calibration rows, `PROMPT_VERSION`, condition, text. Value: `p_yes` of 1 or 0, or null if there was no answer.
 - The backend is in the key so mock answers can never be served as real ones. Each test uses its own temporary cache path.
 - The final cascade answer is cached because cutoffs are learned per query. Without it, the same row could get a different answer under another filter or thread order.
 - In memory: a hash map behind a mutex, shared by all connections to the database. On disk: an append-only JSONL file at `ai_if_cache_path`, loaded on first use. Each answer is written as soon as it arrives, so an interrupted query keeps what it paid for.
@@ -146,7 +148,7 @@ gstack skills used along the way:
 - `/document-release` on Day 2, so the README matches what was built.
 - `/retro` at the end of Day 2.
 
-Git: the plan and the untouched template are the first commits on `main`, so each day's pull request has a base. Then one branch per day (`day1`, `day2`), one commit per green step or phase. Commit messages and pull request descriptions name no AI co-author: no `Co-Authored-By` trailer and no "Generated with" line. AI use is disclosed once, in the README's AI disclosure section, as the course requires.
+Git: the plan and the untouched template are the first commits on `main`, so each day's pull request has a base. Then one branch per day (`day1`, `day2`), one commit per green step or phase. Commit messages and pull request descriptions name no AI co-author: no `Co-Authored-By` trailer and no "Generated with" line.
 
 ## Two-day schedule
 
@@ -216,7 +218,7 @@ Work in this order, following the schedule above. Stop at the end of each phase,
 
 ### Phase 5: data and benchmark
 - `scripts/make_sample.sql`: read `hf://datasets/fancyzhx/amazon_polarity/amazon_polarity/test-00000-of-00001.parquet`, take 500 rows by a fixed hash order (for example `ORDER BY hash(content) LIMIT 500`), and write `data/reviews_500.parquet`.
-- `bench/run_bench.py` using the Python package `duckdb==2.0.1`, matching the submodule, loading the built extension with `allow_unsigned_extensions`. Runs, each with a cleared cache:
+- `bench/run_bench.py` using the Python package `duckdb==2.0.1`, matching the submodule, loading the built extension with `allow_unsigned_extensions`. Before each run, clear the cache and unload both models (`ollama stop`). Ollama keeps recent prompts in memory, and a cascade run right after a `large` run took 18.5 s instead of 34.1 s. Runs:
   1. `large` only: the reference plan
   2. `small` only
   3. `cascade` at targets 0.90 and 0.95
@@ -228,7 +230,7 @@ Work in this order, following the schedule above. Stop at the end of each phase,
 - **Evidence:** the results table.
 
 ### Phase 6: repo, README and demo
-- README: one-paragraph pitch, the lesson map above, install and build steps, the SQL surface, the cascade explained in plain words, the results table, limitations (no statistical guarantee, local models only, prompt sensitivity, run-to-run variance without the cache), related work (flock, open_prompt, semantic_duck, LOTUS, and the Lesson 13 papers), and an AI disclosure section.
+- README: one-paragraph pitch, the map of ideas above, install and build steps, the SQL surface, the cascade explained in plain words, the results table, limitations (no statistical guarantee, local models only, prompt sensitivity, run-to-run variance without the cache), and related work (flock, open_prompt, semantic_duck, LOTUS). The README does not mention or credit the course or its lessons. No AI disclosure section.
 - `demo/demo.sql`: the script used in the recording (below).
 - License: keep the template's MIT license.
 - CI: the template's workflow, running the mock-backend tests on macOS arm64 and Linux amd64.
@@ -253,5 +255,5 @@ Talking points: what AI_IF is, why calls are the cost, how the cascade decides w
 - `make test` passes without Ollama.
 - `bench/results.md` holds real numbers from the laptop.
 - `demo/demo.sql` runs top to bottom.
-- The README states what was measured, what was not, and how AI tools were used.
+- The README states what was measured and what was not.
 - No commit or pull request carries an AI co-author line.

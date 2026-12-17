@@ -1,8 +1,10 @@
 #pragma once
 
+#include "cascade.hpp"
 #include "duckdb.hpp"
 #include "duckdb/common/map.hpp"
 #include "duckdb/common/mutex.hpp"
+#include "duckdb/common/optional.hpp"
 #include "duckdb/main/client_context_state.hpp"
 
 namespace duckdb {
@@ -19,6 +21,12 @@ struct ConditionStats {
 	idx_t large_calls = 0;
 	//! Model answers that were neither yes nor no
 	idx_t unreadable = 0;
+	//! Rows that both models answered, so that the cascade could learn from them
+	idx_t calibration_rows = 0;
+	//! Rows that the cascade left to the small model alone
+	idx_t small_decided = 0;
+	//! What the last query that had enough rows learned
+	Cutoffs cutoffs;
 	//! Time spent waiting for models, added up over all threads
 	double model_seconds = 0;
 };
@@ -36,6 +44,11 @@ public:
 		change(stats[condition]);
 	}
 
+	//! What the running query has learned about one condition under one set of settings, which the key stands for
+	shared_ptr<Calibration> GetCalibration(const string &key);
+	//! Every query learns for itself
+	void QueryBegin(ClientContext &context) override;
+
 	//! A copy of the counts, sorted by condition
 	map<string, ConditionStats> Stats();
 	void ResetStats();
@@ -43,6 +56,7 @@ public:
 private:
 	mutex lock;
 	map<string, ConditionStats> stats;
+	map<string, shared_ptr<Calibration>> calibrations;
 };
 
 //! ai_if_stats and ai_if_reset_stats

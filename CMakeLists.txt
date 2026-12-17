@@ -21,6 +21,7 @@ set(EXTENSION_SOURCES
     src/ai_if_extension.cpp
     src/ai_if_function.cpp
     src/ai_if_settings.cpp
+    src/cascade.cpp
     src/decision_cache.cpp
     src/model_backend.cpp
     src/ollama_backend.cpp

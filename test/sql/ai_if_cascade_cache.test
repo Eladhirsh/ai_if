@@ -1,0 +1,121 @@
+# name: test/sql/ai_if_cascade_cache.test
+# description: the cascade gives a row the same answer every time, whatever the rest of the query looks like
+# group: [sql]
+
+require ai_if
+
+statement ok
+SET ai_if_cache_path = '{TEST_DIR}/ai_if_cascade_cache.jsonl';
+
+statement ok
+SET ai_if_backend = 'mock';
+
+statement ok
+SET ai_if_calibration_rows = 20;
+
+# 30 rows that teach the cutoffs 0.1 and 0.9, then one that the two models disagree on
+statement ok
+CREATE TABLE reviews AS
+SELECT range AS id, CASE WHEN range = 31 THEN '[small=0.95] [large=no]' WHEN range % 2 = 0 THEN '[small=0.9] [large=yes]'
+                         ELSE '[small=0.1] [large=no]' END || ' ' || range AS content
+FROM range(1, 32);
+
+# Without the cache, the filter changes the answer for row 31: in the short query the large model still decides, in the
+# long one the small model is already trusted
+statement ok
+SET ai_if_cache = false;
+
+query I
+SELECT ai_if(content, 'p') FROM reviews WHERE id > 25 ORDER BY id DESC LIMIT 1;
+----
+false
+
+query I
+SELECT answer FROM (SELECT id, ai_if(content, 'p') AS answer FROM reviews) ORDER BY id DESC LIMIT 1;
+----
+true
+
+# With the cache, the first answer stays
+statement ok
+SET ai_if_cache = true;
+
+statement ok
+SELECT ai_if_reset_stats();
+
+statement ok
+CREATE TABLE short_query AS SELECT id, ai_if(content, 'p') AS answer FROM reviews WHERE id > 25;
+
+statement ok
+CREATE TABLE long_query AS SELECT id, ai_if(content, 'p') AS answer FROM reviews;
+
+query II
+SELECT short_query.answer, long_query.answer FROM short_query JOIN long_query USING (id) WHERE id = 31;
+----
+false	false
+
+query IIII
+SELECT rows, cache_hits, calibration_rows, hi FROM ai_if_stats();
+----
+37	6	26	0.9
+
+# Running it again asks nothing and changes nothing
+statement ok
+SELECT ai_if_reset_stats();
+
+query I
+SELECT count(*) FROM (SELECT id, ai_if(content, 'p') AS answer FROM reviews EXCEPT SELECT * FROM long_query);
+----
+0
+
+query IIIII
+SELECT rows, cache_hits, small_calls, large_calls, calibration_rows FROM ai_if_stats();
+----
+31	31	0	0	0
+
+# An answer belongs to the settings it was made with. Others learn again, from model answers that are still known.
+foreach setting ai_if_target=0.9 ai_if_target=0.9000001 ai_if_calibration_rows=21 ai_if_small_model=other_small ai_if_large_model=other_large
+
+statement ok
+SET {setting};
+
+statement ok
+SELECT ai_if_reset_stats();
+
+statement ok
+SELECT count(ai_if(content, 'p')) FROM reviews;
+
+query I
+SELECT calibration_rows > 0 FROM ai_if_stats();
+----
+true
+
+endloop
+
+# The mock's answers do not count for Ollama. Nothing listens on port 1.
+statement ok
+SET ai_if_url = 'http://localhost:1';
+
+statement ok
+SET ai_if_backend = 'ollama';
+
+statement error
+SELECT count(ai_if(content, 'p')) FROM reviews;
+----
+Is Ollama running
+
+statement ok
+SET ai_if_backend = 'mock';
+
+# An answer that is missing is remembered too
+statement ok
+SELECT ai_if('[small=0.5] [large=unreadable]', 'missing');
+
+query I
+SELECT ai_if('[small=0.5] [large=unreadable]', 'missing');
+----
+NULL
+
+query II
+SELECT rows, cache_hits FROM ai_if_stats() WHERE condition = 'missing';
+----
+2	1

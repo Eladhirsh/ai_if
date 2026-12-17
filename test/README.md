@@ -9,3 +9,7 @@ or
 ```bash
 make test_debug
 ```
+
+The tests set `ai_if_backend = 'mock'`, so they run without Ollama. The mock reads markers in the text, such as
+`[small=0.83]` or `[large=yes]`, to decide what each model says. The markers are listed at the top of
+`src/model_backend.cpp`.

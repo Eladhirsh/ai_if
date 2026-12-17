@@ -9,13 +9,15 @@ class ExtensionLoader;
 enum class AiIfBackend { OLLAMA, MOCK };
 enum class AiIfMode { SMALL, LARGE, CASCADE };
 
-//! The ai_if_* settings, as they stand for one query
+//! The ai_if_* settings, read again for every chunk of rows
 struct AiIfSettings {
 	AiIfBackend backend;
 	string url;
 	AiIfMode mode;
 	string small_model;
 	string large_model;
+	double target;
+	idx_t calibration_rows;
 	bool use_cache;
 	string cache_path;
 
