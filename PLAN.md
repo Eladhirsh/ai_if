@@ -230,7 +230,7 @@ Work in this order, following the schedule above. Stop at the end of each phase,
 - **Evidence:** the results table.
 
 ### Phase 6: repo, README and demo
-- README: one-paragraph pitch, the lesson map above, install and build steps, the SQL surface, the cascade explained in plain words, the results table, limitations (no statistical guarantee, local models only, prompt sensitivity, run-to-run variance without the cache), and related work (flock, open_prompt, semantic_duck, LOTUS, and the Lesson 13 papers). No AI disclosure section.
+- README: one-paragraph pitch, the map of ideas above, install and build steps, the SQL surface, the cascade explained in plain words, the results table, limitations (no statistical guarantee, local models only, prompt sensitivity, run-to-run variance without the cache), and related work (flock, open_prompt, semantic_duck, LOTUS). The README does not mention or credit the course or its lessons. No AI disclosure section.
 - `demo/demo.sql`: the script used in the recording (below).
 - License: keep the template's MIT license.
 - CI: the template's workflow, running the mock-backend tests on macOS arm64 and Linux amd64.

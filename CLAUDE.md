@@ -38,4 +38,4 @@ A C++ DuckDB extension that adds `ai_if(text, condition)`, a semantic filter ans
 
 ## Background
 
-The design follows COMS W4111 Lesson 13 (dbcourse.app), units 7 to 9: semantic operators, optimizing semantic queries, and run-to-run variance. Credit the lesson's papers by title and author in the README's related work, and do not claim results from them that this repo did not reproduce.
+The design follows COMS W4111 Lesson 13 (dbcourse.app), units 7 to 9: semantic operators, optimizing semantic queries, and run-to-run variance. The README does not mention or credit the course or its lessons. It may credit other published work by title and author, and it does not claim results from that work that this repo did not reproduce.
