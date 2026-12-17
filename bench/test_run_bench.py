@@ -65,6 +65,27 @@ class Conditions(unittest.TestCase):
         self.assertEqual(run_bench.timing(rounds), "11.0 (10.0 to 12.0), 1 round left out: slept")
         self.assertEqual(run_bench.timing(rounds[1:2]), "-, 1 round left out: slept")
 
+    def test_a_round_on_battery_at_either_end_has_no_time(self):
+        rounds = [
+            {"seconds": 10.0, "slept": False, "power_at_start": "AC Power", "power": "AC Power"},
+            {"seconds": 90.0, "slept": False, "power_at_start": "AC Power", "power": "Battery Power"},
+            {"seconds": 80.0, "slept": False, "power_at_start": "Battery Power", "power": "AC Power"},
+            {"seconds": 12.0, "slept": False, "power_at_start": "AC Power", "power": "AC Power"},
+        ]
+        self.assertEqual(run_bench.timing(rounds), "11.0 (10.0 to 12.0), 2 rounds left out: on battery")
+
+    def test_rounds_left_out_for_both_reasons_are_counted_apart(self):
+        rounds = [
+            {"seconds": 10.0, "slept": False, "power": "AC Power"},
+            {"seconds": 90.0, "slept": True, "power": "AC Power"},
+            {"seconds": 80.0, "slept": False, "power": "Battery Power"},
+        ]
+        self.assertEqual(run_bench.timing(rounds), "10.0 (10.0 to 10.0), 2 rounds left out: 1 slept, 1 on battery")
+
+    def test_battery_rounds_keep_their_time_when_battery_was_allowed(self):
+        rounds = [{"seconds": 10.0, "slept": False, "power": "Battery Power"}]
+        self.assertEqual(run_bench.timing(rounds, allow_battery=True), "10.0 (10.0 to 10.0)")
+
 
 class MockRuns(unittest.TestCase):
     """12 clear yes, 12 clear no, then one confident mistake and one unsure row of the small model."""
@@ -95,6 +116,7 @@ class MockRuns(unittest.TestCase):
         self.assertEqual(run["calibration_rows"], 24)
         self.assertGreaterEqual(run["model_seconds"], 0)
         self.assertIn("power", run)
+        self.assertIn("power_at_start", run)
 
     def test_a_rerun_makes_no_calls(self):
         run = self.run_mode("cascade")
