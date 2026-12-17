@@ -17,6 +17,7 @@ struct AiIfSettings {
 	string small_model;
 	string large_model;
 	double target;
+	double confidence;
 	idx_t calibration_rows;
 	bool use_cache;
 	string cache_path;

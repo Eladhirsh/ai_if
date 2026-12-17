@@ -14,7 +14,7 @@ A model call is the expensive part of such a query, the way a block transfer is 
 tries to answer each row with as few and as cheap calls as it can. A small model answers first, and a large model only
 answers the rows the small one is unsure of. Where to draw that line is learned from the first rows of each query. Every
 answer is remembered, so running a query again costs nothing and returns the same rows. On 500 Amazon reviews this
-made 83 calls to the large model instead of 500, ran 4.1 times faster, and agreed with the large model on 95.6% of the
+made 100 calls to the large model instead of 500, ran 3.7 times faster, and agreed with the large model on 94.8% of the
 rows.
 
 The design is in [PLAN.md](PLAN.md), and the benchmark in [bench/results.md](bench/results.md).
@@ -26,6 +26,7 @@ The design is in [PLAN.md](PLAN.md), and the benchmark in [bench/results.md](ben
 | Model calls are the cost unit | Counts every call, per model, and reports them in `ai_if_stats()` |
 | Run cheap SQL conditions before the model | Marks `ai_if` so that DuckDB runs it after the other filters, and counts the calls to show it |
 | A model cascade, with thresholds learned while the query runs | Small model first, large model only for rows the small model is unsure of, with cutoffs learned from the first rows of each query |
+| Bound the risk of trusting the cheaper model | Trusts a side of the cutoffs only when a lower confidence bound on its agreement with the large model meets the target |
 | Judge a cheaper plan against the direct one | Reports agreement with the large model alone, and accuracy against the dataset's true labels |
 | Store every decision | A decision cache, so reruns make no calls and return the same answers |
 
@@ -116,8 +117,9 @@ Change them with `SET`, for example `SET ai_if_mode = 'large';`.
 | `ai_if_mode` | `'cascade'` | `'small'`, `'large'` or `'cascade'` |
 | `ai_if_small_model` | `'qwen2.5:0.5b'` | The cheap model |
 | `ai_if_large_model` | `'qwen2.5:7b'` | The reference model |
-| `ai_if_target` | `0.95` | How often the small model must agree with the large one to be trusted, from 0.5 to 1 |
-| `ai_if_calibration_rows` | `64` | Rows both models answer before the cutoffs are fixed, at least 10 |
+| `ai_if_target` | `0.9` | How often the small model must agree with the large one to be trusted, from 0.5 to 1 |
+| `ai_if_confidence` | `0.95` | How sure the cascade must be that the small model meets the target, from 0.5 up to but not including 1. At 0.5 it trusts the plain share of agreement. |
+| `ai_if_calibration_rows` | `100` | Rows both models answer before the cutoffs are fixed, at least 10 |
 | `ai_if_cache` | `true` | Use the decision cache |
 | `ai_if_cache_path` | `'.ai_if_cache.jsonl'` | The cache file |
 | `ai_if_url` | `'http://localhost:11434'` | The Ollama server |
@@ -141,26 +143,31 @@ Ctrl-C and `max_execution_time` stop a query after the model call that is runnin
 
 A large model answers better, and a small one answers faster. In `cascade` mode `ai_if` uses both:
 
-1. Both models answer the first 64 rows of a query that have no remembered answer yet, and the large model's answer
+1. Both models answer the first 100 rows of a query that have no remembered answer yet, and the large model's answer
    counts.
 2. From those pairs, `ai_if` learns two cutoffs for the small model's probability of yes. At `hi` or above the small
-   model's yes can be trusted, and at `lo` or below its no can. Trusted means that it agreed with the large model on at
-   least 95% of the rows on that side, with at least 10 rows there.
+   model's yes can be trusted, and at `lo` or below its no can. Trusted means that, with 95% confidence, the small model
+   agrees with the large one on at least 90% of the rows on that side, and that there are at least 10 rows there.
+   `ai_if` checks this with the lower end of a one-sided Wilson score interval on the share of rows where the two
+   models agreed. The fewer rows a side has, the lower that bound, so a side needs more rows to be trusted: with no
+   disagreement at all, about 25 at a target of 0.90 and 52 at 0.95.
 3. After that the small model answers every row it can be trusted with, and the large model answers the rest.
 
 If the cutoffs overlap, a row between them would be trusted as both yes and no, so it goes to the large model. If
 neither side can be trusted, or the small model never answers yes or no, the rest of the query uses only the large
 model.
 
-- `SET ai_if_target = 0.9;` trusts the small model sooner.
-- `SET ai_if_calibration_rows = 100;` learns from more rows.
+- `SET ai_if_target = 0.95;` asks for more agreement. With the bound, that needs more calibration rows: at 64 the
+  cascade could not trust either side, and sent every row to the large model.
+- `SET ai_if_calibration_rows = 150;` learns from more rows.
+- `SET ai_if_confidence = 0.5;` turns the bound off and trusts the plain share of agreement, as `ai_if` did before.
 
 ## The decision cache
 
 Every answer is kept in `.ai_if_cache.jsonl` in the current directory, so running a query again makes no model calls
 and returns the same rows. The file holds hashes and probabilities, not your text. An answer is known by the backend,
-the model, the prompt version, the condition and the text. A cascade answer is also kept under both models, the target
-and the calibration size, so a row keeps its answer whatever the other rows in a later query are.
+the model, the prompt version, the condition and the text. A cascade answer is also kept under both models, the target,
+the confidence and the calibration size, so a row keeps its answer whatever the other rows in a later query are.
 
 - `SET ai_if_cache_path = 'other.jsonl';` uses another file. `ai_if` refuses a file that does not look like its own.
 - `SET ai_if_cache = false;` asks the models every time.
@@ -179,20 +186,21 @@ Each plan ran three times, with an empty cache and both models freshly loaded.
 
 | Plan | Large calls | Seconds, median of 3 | Correct by label | Same answer as the large model |
 |---|---|---|---|---|
-| `large` | 500 | 141.6 | 94.0% | |
-| `small` | 0 | 12.5 | 88.0% | 85.6% |
-| `cascade`, target 0.95 | 83 | 34.8 | 91.6% | 95.6% |
-| `cascade`, target 0.90 | 91 | 36.9 | 91.8% | 96.2% |
+| `large` | 500 | 147.8 | 94.0% | |
+| `small` | 0 | 12.6 | 88.0% | 85.6% |
+| `cascade`, the defaults: target 0.90, confidence 0.95, 100 calibration rows | 100 | 39.9 | 92.4% | 94.8% |
+| `cascade` without the bound: target 0.95, confidence 0.5, 64 calibration rows | 83 | 35.3 | 91.6% | 95.6% |
 
 The `small` and `cascade` plans also made 500 small-model calls each.
 
-- At the default target, the small model answered 417 rows alone. On those it agreed with the large model 94.7% of the
-  time, a little under the 95% it aimed for.
-- Measured against the large model's answers, the cascade at the default target had a precision of 0.980 and a recall
-  of 0.917. It almost never kept a review the large model would drop, but it dropped 18 of the 217 reviews the large
-  model kept. The small model alone had a recall of 1.000 and a precision of 0.751: it kept every one of them, plus 72
-  more.
-- A lower target cost more here, not less. At 0.90 the cutoffs overlapped more, so more rows went to the large model.
+- With the defaults, the small model answered 400 rows alone and agreed with the large model on 93.5% of them, above
+  the 90% target. Without the bound, it answered 417 rows alone and agreed on 94.7%, under the 95% it aimed for.
+- The defaults cost 17 more calls to the large model and 4.6 more seconds than the cascade without the bound, and they
+  ask for less agreement. So the cascade with the defaults agreed with the large model on slightly fewer rows, 94.8%
+  against 95.6%, but it reached the target it was given.
+- Measured against the large model's answers, the cascade with the defaults had a precision of 0.957 and a recall of
+  0.922. It dropped 17 of the 217 reviews the large model kept, and kept 9 that it dropped. The small model alone had
+  a recall of 1.000 and a precision of 0.751: it kept every one of them, plus 72 more.
 - All three runs of every plan gave the same answers, and a rerun from the cache made no calls.
 - With `length(content) < 400` next to `ai_if`, only the 256 reviews that passed it reached a model, whichever came
   first in the query.
@@ -212,16 +220,17 @@ It runs the large model alone and then the cascade on the 500 reviews, compares 
 cache, and shows that a cheap filter keeps rows away from the model. It takes about three minutes, most of it the large
 model's run.
 
-The cascade looks faster in the demo than in the benchmark: 24 seconds instead of 35. It runs right after the large
+The cascade looks faster in the demo than in the benchmark: 22 seconds instead of 40. It runs right after the large
 model's run, while Ollama still has recent prompts in memory. The benchmark unloads both models before every run, so
 [bench/results.md](bench/results.md) has the fair comparison.
 
 ## Limitations
 
-- No statistical guarantee. The cutoffs are learned from 64 rows, so the target is a goal, not a promise. In the
-  benchmark the rows the small model decided alone fell short of it, at 94.7% against 95%. Published cascades
-  bound this risk with confidence intervals; `ai_if` does not.
-- A query with fewer than 64 new rows never finishes calibrating, so it costs a little more than the large model alone.
+- The confidence bound is a strong check, not an exact guarantee. It treats the calibration rows as a random sample,
+  but they are the first rows the query reads. And `ai_if` tries many cutoffs and keeps the one that lets the small
+  model decide the most rows, which makes the bound a little optimistic. A real guarantee would need calibration rows
+  drawn at random and a correction for trying many cutoffs.
+- A query with fewer than 100 new rows never finishes calibrating, so it costs a little more than the large model alone.
 - Local models only. There are no cloud models and no API keys, and the defaults were chosen to fit a laptop.
 - The prompt is fixed. Answers depend on how the condition is worded, and this was not measured.
 - Run-to-run variance. With the cache on, a rerun returns the same answers by design. With it off, the answers did not
@@ -229,7 +238,7 @@ model's run, while Ollama still has recent prompts in memory. The benchmark unlo
   hardware, other Ollama versions or a new download of a model could change them, and that was not tested.
 - A small model can be wrong in a way the cascade detects but cannot fix. For "The review is negative" on the same
   500 reviews, `qwen2.5:0.5b` answered backwards: it scored positive reviews as negative and the reverse. The cascade
-  learned no cutoffs and sent every row to the large model. It agreed with the large model on all 500 rows, but cost 64
+  learned no cutoffs and sent every row to the large model. It agreed with the large model on all 500 rows, but cost 100
   small-model calls more than the large model alone. Which conditions a small model handles has to be measured, and
   `ai_if_stats()` shows it: `small_decided` stays at 0 and `lo` and `hi` stay NULL.
 - One condition, one dataset and 500 rows were measured in the benchmark. Sentiment is easy for both models; a harder condition would
