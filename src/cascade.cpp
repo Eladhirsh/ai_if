@@ -25,7 +25,12 @@ static double NormalQuantile(double confidence) {
 	double low = 0, high = 10;
 	for (int step = 0; step < 100; step++) {
 		auto middle = (low + high) / 2;
-		(std::erfc(-middle / std::sqrt(2.0)) / 2 < confidence ? low : high) = middle;
+		auto below_middle = std::erfc(-middle / std::sqrt(2.0)) / 2;
+		if (below_middle < confidence) {
+			low = middle;
+		} else {
+			high = middle;
+		}
 	}
 	return high;
 }
