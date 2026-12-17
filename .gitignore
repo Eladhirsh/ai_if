@@ -10,3 +10,4 @@ test/python/__pycache__/
 .cache
 data/
 __pycache__/
+demo/demo_cache.jsonl

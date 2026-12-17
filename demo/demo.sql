@@ -3,6 +3,8 @@
 --   ./build/release/duckdb < demo/demo.sql
 
 .timer on
+-- The demo empties its cache to start cold, so it keeps its own file and leaves .ai_if_cache.jsonl alone
+SET ai_if_cache_path = 'demo/demo_cache.jsonl';
 .print '1. Five reviews and their true labels (1 is positive)'
 SELECT label, left(content, 70) AS review FROM 'data/reviews_500.parquet' LIMIT 5;
 
