@@ -67,6 +67,14 @@ def power_source(pmset_output):
     return match.group(1) if match else None
 
 
+def read_power_source():
+    """The power source now, or None where `pmset` does not exist, as on Linux"""
+    try:
+        return power_source(subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout)
+    except FileNotFoundError:
+        return None
+
+
 def timing(rounds):
     """Median and range of the seconds, without the rounds during which the machine slept."""
     awake = [run["seconds"] for run in rounds if not run["slept"]]
@@ -144,7 +152,7 @@ def run_once(rows, mode, folder, backend="ollama", settings=None):
     return {
         "seconds": seconds,
         "slept": slept(wall_seconds, seconds),
-        "power": power_source(subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout),
+        "power": read_power_source(),
         "model_seconds": counts["model_seconds"],
         "calibration_rows": counts["calibration_rows"],
         "small_calls": counts["small_calls"],
@@ -198,9 +206,8 @@ def environment():
     chip = platform.processor()
     if platform.system() == "Darwin":
         chip = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
-    pmset = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout
     return {
-        "power": power_source(pmset),
+        "power": read_power_source(),
         "date": time.strftime("%Y-%m-%d"),
         "chip": chip,
         "system": platform.platform(),

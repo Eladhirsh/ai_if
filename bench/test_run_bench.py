@@ -43,6 +43,18 @@ class Conditions(unittest.TestCase):
         self.assertEqual(run_bench.power_source("Now drawing from 'Battery Power'\n"), "Battery Power")
         self.assertIsNone(run_bench.power_source(""))
 
+    def test_without_pmset_the_power_source_is_unknown(self):
+        original = run_bench.subprocess.run
+
+        def missing(*args, **kwargs):
+            raise FileNotFoundError("pmset")
+
+        run_bench.subprocess.run = missing
+        try:
+            self.assertIsNone(run_bench.read_power_source())
+        finally:
+            run_bench.subprocess.run = original
+
     def test_a_round_that_slept_has_no_time(self):
         rounds = [
             {"seconds": 10.0, "slept": False},
