@@ -86,3 +86,21 @@ SET ai_if_calibration_rows = {rows};
 ai_if_calibration_rows must be at least 10
 
 endloop
+
+# How sure the cascade must be that a side meets the target. At 0.5 the bound is the plain share of agreement.
+query I
+SELECT current_setting('ai_if_confidence');
+----
+0.5
+
+foreach confidence 0.4 1 NULL
+
+statement error
+SET ai_if_confidence = {confidence};
+----
+ai_if_confidence must be at least 0.5 and below 1
+
+endloop
+
+statement ok
+SET ai_if_confidence = 0.95;

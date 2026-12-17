@@ -37,6 +37,12 @@ static void CheckTarget(ClientContext &, SetScope, Value &parameter) {
 	}
 }
 
+static void CheckConfidence(ClientContext &, SetScope, Value &parameter) {
+	if (parameter.IsNull() || !(parameter.GetValue<double>() >= 0.5 && parameter.GetValue<double>() < 1)) {
+		throw InvalidInputException("ai_if_confidence must be at least 0.5 and below 1");
+	}
+}
+
 static void CheckCalibrationRows(ClientContext &, SetScope, Value &parameter) {
 	if (parameter.IsNull() || parameter.GetValue<int64_t>() < int64_t(MIN_SUPPORT)) {
 		throw InvalidInputException("ai_if_calibration_rows must be at least %d", MIN_SUPPORT);
@@ -81,6 +87,10 @@ void AiIfSettings::Register(ExtensionLoader &loader) {
 	config.AddExtensionOption("ai_if_large_model", "The reference model", LogicalType::VARCHAR, Value("qwen2.5:7b"));
 	config.AddExtensionOption("ai_if_target", "How often the small model must agree with the large one to be trusted",
 	                          LogicalType::DOUBLE, Value::DOUBLE(0.95), CheckTarget);
+	config.AddExtensionOption("ai_if_confidence",
+	                          "How sure the cascade must be that the small model meets the target. 0.5 trusts the plain "
+	                          "share of agreement.",
+	                          LogicalType::DOUBLE, Value::DOUBLE(0.5), CheckConfidence);
 	config.AddExtensionOption("ai_if_calibration_rows",
 	                          "How many rows both models answer before the small one can be trusted",
 	                          LogicalType::BIGINT, Value::BIGINT(64), CheckCalibrationRows);
@@ -111,6 +121,7 @@ AiIfSettings AiIfSettings::Read(ClientContext &context) {
 	settings.small_model = ReadString(context, "ai_if_small_model");
 	settings.large_model = ReadString(context, "ai_if_large_model");
 	settings.target = ReadValue(context, "ai_if_target").GetValue<double>();
+	settings.confidence = ReadValue(context, "ai_if_confidence").GetValue<double>();
 	settings.calibration_rows = ReadValue(context, "ai_if_calibration_rows").GetValue<idx_t>();
 	settings.use_cache = BooleanValue::Get(ReadValue(context, "ai_if_cache"));
 	settings.cache_path = ReadString(context, "ai_if_cache_path");
