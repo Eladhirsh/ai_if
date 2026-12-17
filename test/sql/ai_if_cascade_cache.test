@@ -73,7 +73,7 @@ SELECT rows, cache_hits, small_calls, large_calls, calibration_rows FROM ai_if_s
 31	31	0	0	0
 
 # An answer belongs to the settings it was made with. Others learn again, from model answers that are still known.
-foreach setting ai_if_target=0.9 ai_if_target=0.9000001 ai_if_calibration_rows=21 ai_if_small_model=other_small ai_if_large_model=other_large
+foreach setting ai_if_target=0.9 ai_if_target=0.9000001 ai_if_calibration_rows=21 ai_if_small_model=other_small ai_if_large_model=other_large ai_if_confidence=0.9
 
 statement ok
 SET {setting};

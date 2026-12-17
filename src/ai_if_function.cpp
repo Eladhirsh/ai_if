@@ -158,7 +158,8 @@ private:
 	//! What the cascade made of it
 	string CascadeKey(const string &text, const string &condition) const {
 		return DecisionCache::Key({"cascade", BackendName(), settings.small_model, settings.large_model,
-		                           Value::DOUBLE(settings.target).ToString(), to_string(settings.calibration_rows),
+		                           Value::DOUBLE(settings.target).ToString(),
+		                           Value::DOUBLE(settings.confidence).ToString(), to_string(settings.calibration_rows),
 		                           to_string(PROMPT_VERSION), condition, text});
 	}
 
