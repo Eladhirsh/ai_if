@@ -66,7 +66,7 @@ ai_if_cache must be true or false
 query II
 SELECT current_setting('ai_if_target'), current_setting('ai_if_calibration_rows');
 ----
-0.95	64
+0.9	100
 
 foreach target 0.4 1.1 NULL
 
@@ -91,7 +91,7 @@ endloop
 query I
 SELECT current_setting('ai_if_confidence');
 ----
-0.5
+0.95
 
 foreach confidence 0.4 1 NULL
 
