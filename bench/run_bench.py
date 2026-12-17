@@ -252,7 +252,10 @@ def main():
                     unload_models()
                 run = run_once(rows, mode, Path(folder), arguments.backend, settings)
                 runs[plan].append(run)
-                print(f"round {round_number}, {plan}: {run['seconds']:.1f} s, {run['large_calls']} large calls", flush=True)
+                print(
+                    f"round {round_number}, {plan}: {run['seconds']:.1f} s, {run['large_calls']} large calls",
+                    flush=True,
+                )
         order = filter_order(rows, Path(folder), arguments.backend)
 
     print("\n" + summarize(runs, labels) + "\n")
