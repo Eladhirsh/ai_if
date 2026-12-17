@@ -112,7 +112,8 @@ python bench/run_bench.py --condition 'The review is negative' --output bench/re
 It used the same machine, models, Ollama and 500 reviews, on December 17, 2026, and its raw answers and counts are in
 `bench/results_negative.json`. The laptop was unplugged after the second round, so the third ran on battery. Its answers
 and calls were the same as in the other two, but its times are left out: the seconds below are the average of the two
-plugged-in rounds. The script scores by label only the condition it was built for, so the scores against the labels
+plugged-in rounds. That run's times were left out by hand; the script now leaves out a run on battery itself. The
+script scores by label only the condition it was built for, so the scores against the labels
 below come from `results_negative.json`, reading a label of 0 as negative.
 
 | Plan | Small calls | Large calls | Seconds, average of 2 (range) | Correct by label | Same answer as `large` |
@@ -149,11 +150,9 @@ The second filter lists `ai_if` first, and DuckDB still runs the cheap test befo
 
 - Two conditions, both about sentiment, one dataset and 500 rows. The small model handled one well and the other not
   at all; other conditions have to be measured.
-- One machine, plugged in and awake. The script saves the power source with every run, refuses to start on battery
-  unless told to, and leaves out the time of any run during which the machine slept. It does not leave out a run that
-  went on battery after the start: the third round for the negative condition did, and its times were left out by
-  hand. A run on December 16 was thrown
-  away because the laptop's lid was closed during it.
+- One machine, plugged in and awake. The script refuses to start on battery unless told to, saves the power source at
+  the start and the end of every run, and leaves out the time of any run that slept or ran on battery. A run on
+  December 16 was thrown away because the laptop's lid was closed during it.
 - The times leave out loading the models.
 - `results.json` does not hold the small model's probabilities, only its answers.
 - The labels come from star ratings: 1 and 2 stars are negative, 4 and 5 positive.

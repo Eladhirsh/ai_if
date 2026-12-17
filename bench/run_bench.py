@@ -11,9 +11,9 @@ Prints tables in Markdown, and writes every run to bench/results.json. Each run 
 models unloaded and loaded again, because Ollama answers faster when it has just seen the same prompt. Loading is not
 part of the measured time. A full benchmark takes about 15 minutes on an M4 Pro.
 
-Keep the laptop plugged in and awake, with the lid open. The script stops if it runs on battery, unless you pass
---allow-battery, and leaves out the time of any run during which the machine slept. The power source is saved with the
-results.
+Keep the laptop plugged in and awake, with the lid open. The script stops if it starts on battery, unless you pass
+--allow-battery. It leaves out the time of any run during which the machine slept, and of any run that started or ended
+on battery, unless you passed --allow-battery. The power source at both ends of every run is saved with the results.
 """
 
 import argparse
@@ -37,6 +37,7 @@ SAMPLE = ROOT / "data/reviews_500.parquet"
 CONDITION = "The review is positive"  # The default; --condition asks about another
 SMALL, LARGE = "qwen2.5:0.5b", "qwen2.5:7b"
 OLLAMA = "http://localhost:11434"
+BATTERY = "Battery Power"  # As pmset says it
 PROMPT_VERSION = 1  # As in src/include/model_backend.hpp
 
 # The cascade with its defaults, and as it was before the confidence bound: a side was trusted when the plain share of
@@ -82,13 +83,24 @@ def read_power_source():
         return None
 
 
-def timing(rounds):
-    """Median and range of the seconds, without the rounds during which the machine slept."""
-    awake = [run["seconds"] for run in rounds if not run["slept"]]
-    text = f"{statistics.median(awake):.1f} ({min(awake):.1f} to {max(awake):.1f})" if awake else "-"
-    left_out = len(rounds) - len(awake)
-    if left_out:
-        text += f", {left_out} round{'s' if left_out > 1 else ''} left out: slept"
+def on_battery(run):
+    """Whether the laptop ran on battery when the run started or when it ended."""
+    return BATTERY in (run.get("power_at_start"), run.get("power"))
+
+
+def timing(rounds, allow_battery=False):
+    """Median and range of the seconds, without the rounds during which the machine slept, and without the rounds on
+    battery unless the benchmark was told to allow them."""
+    slept_rounds = sum(run["slept"] for run in rounds)
+    battery_rounds = sum(not run["slept"] and on_battery(run) for run in rounds) if not allow_battery else 0
+    kept = [run["seconds"] for run in rounds if not run["slept"] and (allow_battery or not on_battery(run))]
+    text = f"{statistics.median(kept):.1f} ({min(kept):.1f} to {max(kept):.1f})" if kept else "-"
+    reasons = [reason for count, reason in ((slept_rounds, "slept"), (battery_rounds, "on battery")) if count]
+    left_out = slept_rounds + battery_rounds
+    if len(reasons) == 1:
+        text += f", {left_out} round{'s' if left_out > 1 else ''} left out: {reasons[0]}"
+    elif reasons:
+        text += f", {left_out} rounds left out: {slept_rounds} slept, {battery_rounds} on battery"
     return text
 
 
@@ -143,6 +155,7 @@ def run_once(rows, mode, folder, backend="ollama", settings=None, condition=COND
     connection = connect(rows, mode, cache, backend, settings or {})
     query = f"SELECT id, ai_if(content, {sql_string(condition)}) AS answer FROM reviews"
 
+    power_at_start = read_power_source()
     start, wall_start = time.perf_counter(), time.time()
     connection.execute(f"CREATE TABLE first AS {query}")
     seconds, wall_seconds = time.perf_counter() - start, time.time() - wall_start
@@ -164,6 +177,7 @@ def run_once(rows, mode, folder, backend="ollama", settings=None, condition=COND
     return {
         "seconds": seconds,
         "slept": slept(wall_seconds, seconds),
+        "power_at_start": power_at_start,
         "power": read_power_source(),
         "model_seconds": counts["model_seconds"],
         "calibration_rows": counts["calibration_rows"],
@@ -237,7 +251,7 @@ def number(value):
     return "-" if value is None else f"{value:.3f}"
 
 
-def summarize(runs, labels):
+def summarize(runs, labels, allow_battery=False):
     """Markdown tables. Scores come from the first round, times from all rounds. The labels say whether each review is
     positive, so they score only that condition: for any other, labels is None and there is no score by label."""
     reference = runs["large"][0]["answers"]
@@ -250,7 +264,7 @@ def summarize(runs, labels):
         correct = agreement(first["answers"], labels) if labels else None
         lines.append(
             f"| {plan} | {first['small_calls']} | {first['large_calls']} "
-            f"| {timing(rounds)} "
+            f"| {timing(rounds, allow_battery)} "
             f"| {percent(correct['same'], correct['rows']) if correct else '-'} |"
         )
     lines += [
@@ -293,7 +307,9 @@ def parse_arguments(arguments=None):
     parser.add_argument("--condition", default=CONDITION, help=f"what to ask about each review (default: {CONDITION})")
     parser.add_argument("--rounds", type=int, default=3, help="how often to run every plan")
     parser.add_argument("--backend", default="ollama", choices=["ollama", "mock"], help="mock tries the script out")
-    parser.add_argument("--allow-battery", action="store_true", help="run even when the laptop is not plugged in")
+    parser.add_argument(
+        "--allow-battery", action="store_true", help="run, and keep the times, when the laptop is not plugged in"
+    )
     parser.add_argument("--output", type=Path, default=ROOT / "bench/results.json")
     return parser.parse_args(arguments)
 
@@ -302,7 +318,7 @@ def main():
     arguments = parse_arguments()
     if arguments.backend == "ollama":
         setup = environment()
-        if setup["power"] == "Battery Power" and not arguments.allow_battery:
+        if setup["power"] == BATTERY and not arguments.allow_battery:
             sys.exit("The laptop runs on battery. Plug it in so that the times compare, or pass --allow-battery.")
         print(f"{setup}\n", flush=True)
     else:
@@ -325,7 +341,7 @@ def main():
                 )
         order = filter_order(rows, Path(folder), arguments.backend, arguments.condition)
 
-    print(f"\nCondition: {arguments.condition}\n\n" + summarize(runs, labels) + "\n")
+    print(f"\nCondition: {arguments.condition}\n\n" + summarize(runs, labels, arguments.allow_battery) + "\n")
     print("| Filter | Rows that pass the cheap part | Model calls |\n|---|---|---|")
     for check in order:
         print(f"| `{check['filter']}` | {check['rows_passing']} | {check['calls']} |")
