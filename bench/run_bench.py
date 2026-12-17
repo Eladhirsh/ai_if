@@ -11,9 +11,9 @@ Prints tables in Markdown, and writes every run to bench/results.json. Each run 
 models unloaded and loaded again, because Ollama answers faster when it has just seen the same prompt. Loading is not
 part of the measured time. A full benchmark takes about 15 minutes on an M4 Pro.
 
-Keep the laptop plugged in and awake, with the lid open. The script stops if it runs on battery, unless you pass
---allow-battery, and leaves out the time of any run during which the machine slept. The power source is saved with the
-results.
+Keep the laptop plugged in and awake, with the lid open. The script stops if it starts on battery, unless you pass
+--allow-battery. It leaves out the time of any run during which the machine slept, and of any run that started or ended
+on battery, unless you passed --allow-battery. The power source at both ends of every run is saved with the results.
 """
 
 import argparse
@@ -307,7 +307,9 @@ def parse_arguments(arguments=None):
     parser.add_argument("--condition", default=CONDITION, help=f"what to ask about each review (default: {CONDITION})")
     parser.add_argument("--rounds", type=int, default=3, help="how often to run every plan")
     parser.add_argument("--backend", default="ollama", choices=["ollama", "mock"], help="mock tries the script out")
-    parser.add_argument("--allow-battery", action="store_true", help="run even when the laptop is not plugged in")
+    parser.add_argument(
+        "--allow-battery", action="store_true", help="run, and keep the times, when the laptop is not plugged in"
+    )
     parser.add_argument("--output", type=Path, default=ROOT / "bench/results.json")
     return parser.parse_args(arguments)
 
