@@ -14,7 +14,7 @@ of the benchmark are in `bench/results.json`, next to this file.
 | Large model | `qwen2.5:7b` (digest 845dbda0ea48) |
 | DuckDB | 2.0.1, with `ai_if` built from this repository |
 | Data | 500 Amazon reviews from the test split of `fancyzhx/amazon_polarity`, picked by `scripts/make_sample.sql`: 241 positive, 259 negative |
-| Condition | `ai_if(content, 'The review is positive')` |
+| Condition | `ai_if(content, 'The review is positive')`, and `'The review is negative'` in its own section below |
 
 Every plan ran three times. Before each run the script cleared the cache and unloaded both models, then loaded them
 again with one call each that was not timed. Ollama answers faster when it has just seen the same prompt, so without the
@@ -102,23 +102,36 @@ check, not an exact guarantee.
 
 ## A condition the small model gets backwards
 
-The cascade only helps where the small model can be trusted, and it checks that for each condition. This ran on
-December 17, 2026, with the extension's defaults and the same machine, models, Ollama and 500 reviews, starting from an
-empty cache, for the condition `'The review is negative'`:
+The cascade only helps where the small model can be trusted, and it checks that for each condition. The same benchmark
+ran for `ai_if(content, 'The review is negative')`:
 
-| | Value |
-|---|---|
-| Small calls | 100 |
-| Large calls | 500 |
-| Rows the small model decided alone | 0 |
-| Cutoffs `lo` and `hi` | none |
-| Correct by label | 470 of 500 (94.0%), the same as the large model alone |
+```bash
+python bench/run_bench.py --condition 'The review is negative' --output bench/results_negative.json
+```
 
-An earlier run, without the bound and with 64 calibrating rows, showed why. On those rows the small model answered
-backwards. Of the 26 reviews the large model called not negative, it gave 25 a probability of yes of 0.5 or more. Of the
-38 it called negative, it gave 31 a probability under 0.5. So no cutoff reached the target on either side. In both runs the cascade sent
-every row to the large model. It lost no accuracy, and with the defaults it cost 100 small-model calls more than the
-large model alone.
+It used the same machine, models, Ollama and 500 reviews, on December 17, 2026, and its raw answers and counts are in
+`bench/results_negative.json`. The laptop was unplugged after the second round, so the third ran on battery. Its answers
+and calls were the same as in the other two, but its times are left out: the seconds below are the average of the two
+plugged-in rounds. The script scores by label only the condition it was built for, so the scores against the labels
+below come from `results_negative.json`, reading a label of 0 as negative.
+
+| Plan | Small calls | Large calls | Seconds, average of 2 (range) | Correct by label | Same answer as `large` |
+|---|---|---|---|---|---|
+| `large` | 0 | 500 | 141.5 (140.2 to 142.7) | 470 of 500 (94.0%) | |
+| `small` | 500 | 0 | 12.8 (12.7 to 12.9) | 59 of 500 (11.8%) | 53 of 500 (10.6%) |
+| `cascade`, the defaults | 100 | 500 | 143.5 (140.7 to 146.4) | 470 of 500 (94.0%) | 500 of 500 (100%) |
+| `cascade` without the bound | 64 | 500 | 143.9 (143.1 to 144.8) | 470 of 500 (94.0%) | 500 of 500 (100%) |
+
+- The small model does not read the condition. Its answers for "The review is negative" are the same as its answers
+  for "The review is positive" on 449 of the 500 reviews. So it says yes to most positive reviews whichever is asked,
+  and gets this condition backwards: it agrees with the large model on 10.6% of the reviews, and with the labels on
+  11.8%.
+- Both cascades saw this while calibrating. Neither learned a cutoff on either side, in any of the three rounds, so
+  every row went to the large model and every answer is the large model's own.
+- They lost no accuracy, and cost only the calibrating calls to the small model: 100 with the defaults and 64 without
+  the bound. That is about 2 seconds over the large model alone, within the spread between rounds.
+- All three rounds of every plan gave the same 500 answers, a rerun from the cache made no calls, and the filter check
+  gave the same counts as for the other condition: 256 and 201 calls.
 
 ## A cheap filter next to ai_if
 
@@ -134,10 +147,12 @@ The second filter lists `ai_if` first, and DuckDB still runs the cheap test befo
 
 ## Limits
 
-- One condition, one dataset and 500 rows. Sentiment is an easy task for both models; a harder condition would give the
-  small model fewer rows to decide alone.
-- One machine, plugged in and awake. The script saves the power source with every run, refuses to run on battery
-  unless told to, and leaves out the time of any run during which the machine slept. A run on December 16 was thrown
+- Two conditions, both about sentiment, one dataset and 500 rows. The small model handled one well and the other not
+  at all; other conditions have to be measured.
+- One machine, plugged in and awake. The script saves the power source with every run, refuses to start on battery
+  unless told to, and leaves out the time of any run during which the machine slept. It does not leave out a run that
+  went on battery after the start: the third round for the negative condition did, and its times were left out by
+  hand. A run on December 16 was thrown
   away because the laptop's lid was closed during it.
 - The times leave out loading the models.
 - `results.json` does not hold the small model's probabilities, only its answers.
