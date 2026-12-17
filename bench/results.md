@@ -154,3 +154,7 @@ python bench/run_bench.py
 ```
 
 `python bench/run_bench.py --backend mock` tries the script out in a second, without Ollama.
+
+`python bench/run_bench.py --condition 'The review is negative' --output other.json` asks about another condition and
+leaves `results.json` alone. The labels say only whether a review is positive, so for any other condition the table
+has no score by label.

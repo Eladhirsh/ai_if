@@ -4,6 +4,9 @@
     mkdir -p data && ./build/release/duckdb < scripts/make_sample.sql
     python bench/run_bench.py
 
+`--condition 'The review is negative'` asks about another condition. The labels say only whether a review is positive,
+so for any other condition there is no score by label.
+
 Prints tables in Markdown, and writes every run to bench/results.json. Each run starts with an empty cache and with both
 models unloaded and loaded again, because Ollama answers faster when it has just seen the same prompt. Loading is not
 part of the measured time. A full benchmark takes about 15 minutes on an M4 Pro.
@@ -20,6 +23,7 @@ import platform
 import re
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -30,7 +34,7 @@ import duckdb
 ROOT = Path(__file__).resolve().parent.parent
 EXTENSION = ROOT / "build/release/extension/ai_if/ai_if.duckdb_extension"
 SAMPLE = ROOT / "data/reviews_500.parquet"
-CONDITION = "The review is positive"
+CONDITION = "The review is positive"  # The default; --condition asks about another
 SMALL, LARGE = "qwen2.5:0.5b", "qwen2.5:7b"
 OLLAMA = "http://localhost:11434"
 PROMPT_VERSION = 1  # As in src/include/model_backend.hpp
@@ -88,10 +92,15 @@ def timing(rounds):
     return text
 
 
-def model_key(backend, model, text):
+def sql_string(text):
+    """Text as a SQL string literal: in quotes, with any quote in it doubled."""
+    return "'" + text.replace("'", "''") + "'"
+
+
+def model_key(backend, model, text, condition=CONDITION):
     """The key of one model's answer in the cache file, as DecisionCache::Key makes it."""
     digest = hashlib.sha256()
-    for part in (backend, model, str(PROMPT_VERSION), CONDITION, text):
+    for part in (backend, model, str(PROMPT_VERSION), condition, text):
         part = part.encode()
         digest.update(f"{len(part)}:".encode() + part)
     return digest.hexdigest()
@@ -122,33 +131,33 @@ def connect(rows, mode, cache, backend, settings):
     return connection
 
 
-def stats(connection):
-    cursor = connection.execute("SELECT * FROM ai_if_stats() WHERE condition = ?", [CONDITION])
+def stats(connection, condition):
+    cursor = connection.execute("SELECT * FROM ai_if_stats() WHERE condition = ?", [condition])
     return dict(zip([column[0] for column in cursor.description], cursor.fetchone()))
 
 
-def run_once(rows, mode, folder, backend="ollama", settings=None):
+def run_once(rows, mode, folder, backend="ollama", settings=None, condition=CONDITION):
     """Answer every row once, then once more from the cache."""
     cache = folder / "cache.jsonl"
     cache.unlink(missing_ok=True)
     connection = connect(rows, mode, cache, backend, settings or {})
-    query = f"SELECT id, ai_if(content, '{CONDITION}') AS answer FROM reviews"
+    query = f"SELECT id, ai_if(content, {sql_string(condition)}) AS answer FROM reviews"
 
     start, wall_start = time.perf_counter(), time.time()
     connection.execute(f"CREATE TABLE first AS {query}")
     seconds, wall_seconds = time.perf_counter() - start, time.time() - wall_start
-    counts = stats(connection)
+    counts = stats(connection, condition)
 
     connection.execute("SELECT ai_if_reset_stats()").fetchall()
     connection.execute(f"CREATE TABLE second AS {query}")
-    again = stats(connection)
+    again = stats(connection, condition)
     changed = connection.execute("SELECT count(*) FROM (FROM first EXCEPT FROM second)").fetchone()[0]
     answers = [answer for _, answer in connection.execute("FROM first ORDER BY id").fetchall()]
     connection.close()
 
     # The small model decided a row alone if the large one left no answer for it in the cache file
     known = {json.loads(line)["key"] for line in cache.read_text().splitlines()}
-    small_decided = [mode == "cascade" and model_key(backend, LARGE, row[2]) not in known for row in rows]
+    small_decided = [mode == "cascade" and model_key(backend, LARGE, row[2], condition) not in known for row in rows]
     if sum(small_decided) != counts["small_decided"]:
         raise RuntimeError("the cache keys do not match the extension's")
 
@@ -170,9 +179,9 @@ def run_once(rows, mode, folder, backend="ollama", settings=None):
     }
 
 
-def filter_order(rows, folder, backend="ollama"):
+def filter_order(rows, folder, backend="ollama", condition=CONDITION):
     """Count the calls when a cheap filter stands next to ai_if. The small model is enough for that."""
-    call = f"ai_if(content, '{CONDITION}')"
+    call = f"ai_if(content, {sql_string(condition)})"
     checks = []
     for cheap, where in (
         ("length(content) < 400", "{cheap} AND {call}"),
@@ -187,7 +196,7 @@ def filter_order(rows, folder, backend="ollama"):
             {
                 "filter": where.format(cheap=cheap, call="ai_if(...)"),
                 "rows_passing": passing,
-                "calls": stats(connection)["small_calls"],
+                "calls": stats(connection, condition)["small_calls"],
             }
         )
         connection.close()
@@ -229,7 +238,8 @@ def number(value):
 
 
 def summarize(runs, labels):
-    """Markdown tables. Scores come from the first round, times from all rounds."""
+    """Markdown tables. Scores come from the first round, times from all rounds. The labels say whether each review is
+    positive, so they score only that condition: for any other, labels is None and there is no score by label."""
     reference = runs["large"][0]["answers"]
     lines = [
         "| Plan | Small calls | Large calls | Seconds, median (range) | Correct by label |",
@@ -237,11 +247,11 @@ def summarize(runs, labels):
     ]
     for plan, rounds in runs.items():
         first = rounds[0]
-        correct = agreement(first["answers"], labels)
+        correct = agreement(first["answers"], labels) if labels else None
         lines.append(
             f"| {plan} | {first['small_calls']} | {first['large_calls']} "
             f"| {timing(rounds)} "
-            f"| {percent(correct['same'], correct['rows'])} |"
+            f"| {percent(correct['same'], correct['rows']) if correct else '-'} |"
         )
     lines += [
         "",
@@ -278,44 +288,55 @@ def summarize(runs, labels):
     return "\n".join(lines)
 
 
-def main():
+def parse_arguments(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--condition", default=CONDITION, help=f"what to ask about each review (default: {CONDITION})")
     parser.add_argument("--rounds", type=int, default=3, help="how often to run every plan")
     parser.add_argument("--backend", default="ollama", choices=["ollama", "mock"], help="mock tries the script out")
     parser.add_argument("--allow-battery", action="store_true", help="run even when the laptop is not plugged in")
     parser.add_argument("--output", type=Path, default=ROOT / "bench/results.json")
-    arguments = parser.parse_args()
+    return parser.parse_args(arguments)
 
+
+def main():
+    arguments = parse_arguments()
     if arguments.backend == "ollama":
         setup = environment()
         if setup["power"] == "Battery Power" and not arguments.allow_battery:
-            parser.error("the laptop runs on battery: plug it in, so that the times are comparable")
+            sys.exit("The laptop runs on battery. Plug it in so that the times compare, or pass --allow-battery.")
         print(f"{setup}\n", flush=True)
     else:
         setup = {"backend": "mock"}
 
     rows = duckdb.sql(f"SELECT label, title, content FROM '{SAMPLE}'").fetchall()
-    labels = [label == 1 for label, _, _ in rows]
+    positive = [label == 1 for label, _, _ in rows]
+    labels = positive if arguments.condition == CONDITION else None
     runs = {plan: [] for plan in PLANS}
     with tempfile.TemporaryDirectory() as folder:
         for round_number in range(1, arguments.rounds + 1):
             for plan, (mode, settings) in PLANS.items():
                 if arguments.backend == "ollama":
                     unload_models()
-                run = run_once(rows, mode, Path(folder), arguments.backend, settings)
+                run = run_once(rows, mode, Path(folder), arguments.backend, settings, arguments.condition)
                 runs[plan].append(run)
                 print(
                     f"round {round_number}, {plan}: {run['seconds']:.1f} s, {run['large_calls']} large calls",
                     flush=True,
                 )
-        order = filter_order(rows, Path(folder), arguments.backend)
+        order = filter_order(rows, Path(folder), arguments.backend, arguments.condition)
 
-    print("\n" + summarize(runs, labels) + "\n")
+    print(f"\nCondition: {arguments.condition}\n\n" + summarize(runs, labels) + "\n")
     print("| Filter | Rows that pass the cheap part | Model calls |\n|---|---|---|")
     for check in order:
         print(f"| `{check['filter']}` | {check['rows_passing']} | {check['calls']} |")
 
-    result = {"environment": setup, "labels": labels, "runs": runs, "filter_order": order}
+    result = {
+        "environment": setup,
+        "condition": arguments.condition,
+        "labels": positive,
+        "runs": runs,
+        "filter_order": order,
+    }
     arguments.output.write_text(json.dumps(result) + "\n")
 
 

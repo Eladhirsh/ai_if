@@ -72,12 +72,14 @@ class MockRuns(unittest.TestCase):
     texts = [f"[small=0.9] [large=yes] {i}" for i in range(12)] + [f"[small=0.1] [large=no] {i}" for i in range(12)]
     texts += ["[small=0.95] [large=no]", "[small=0.5] [large=yes]"]
 
-    def run_mode(self, mode, **settings):
+    def run_mode(self, mode, condition=run_bench.CONDITION, **settings):
         # The plain share of agreement, since 12 rows a side are too few for the confidence bound
         plain = {"ai_if_calibration_rows": 24, "ai_if_target": 0.95, "ai_if_confidence": 0.5}
         with tempfile.TemporaryDirectory() as folder:
             rows = [(1, "title", text) for text in self.texts]
-            return run_bench.run_once(rows, mode, Path(folder), backend="mock", settings={**plain, **settings})
+            return run_bench.run_once(
+                rows, mode, Path(folder), backend="mock", settings={**plain, **settings}, condition=condition
+            )
 
     def test_large_asks_about_every_row(self):
         run = self.run_mode("large")
@@ -99,6 +101,32 @@ class MockRuns(unittest.TestCase):
         self.assertEqual(run["rerun_calls"], 0)
         self.assertEqual(run["rerun_changed"], 0)
         self.assertFalse(run["slept"])
+
+
+class ChosenCondition(unittest.TestCase):
+    """The benchmark can ask about any condition, an apostrophe included."""
+
+    condition = "The reviewer's tone is calm"
+
+    def test_a_run_asks_about_the_condition_it_is_given(self):
+        run = MockRuns.run_mode(MockRuns(), "cascade", condition=self.condition)
+        self.assertEqual((run["small_calls"], run["large_calls"]), (26, 25))
+        self.assertEqual([i for i, alone in enumerate(run["small_decided"]) if alone], [24])
+
+    def test_the_filter_check_asks_about_the_condition_it_is_given(self):
+        rows = [(1, "t", "great " + "x" * n) for n in (10, 100, 500, 900)]
+        with tempfile.TemporaryDirectory() as folder:
+            checks = run_bench.filter_order(rows, Path(folder), backend="mock", condition=self.condition)
+        self.assertEqual([check["calls"] for check in checks], [check["rows_passing"] for check in checks])
+
+    def test_without_labels_for_the_condition_no_score_by_label_is_given(self):
+        run = MockRuns.run_mode(MockRuns(), "large", condition=self.condition)
+        table = run_bench.summarize({"large": [run]}, None).splitlines()
+        self.assertEqual(table[2].split(" | ")[-1], "- |")
+
+    def test_the_flag_sets_the_condition(self):
+        self.assertEqual(run_bench.parse_arguments([]).condition, "The review is positive")
+        self.assertEqual(run_bench.parse_arguments(["--condition", self.condition]).condition, self.condition)
 
 
 class Plans(unittest.TestCase):
