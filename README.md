@@ -104,7 +104,7 @@ Two more functions exist for the tests, so that they can check how `ai_if` talks
 | `unreadable` | Answers that were neither yes nor no |
 | `calibration_rows` | Rows both models answered to learn the cutoffs |
 | `small_decided` | Rows the small model answered alone |
-| `lo`, `hi` | The cutoffs learned in the last query, or NULL |
+| `lo`, `hi` | The cutoffs from the last query that finished calibrating, or NULL. A later query that does not finish calibrating leaves them as they were. |
 | `model_seconds` | Time spent waiting for the models |
 
 ## Settings
